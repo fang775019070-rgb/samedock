@@ -8,7 +8,9 @@ SameDock 基于 **baikaihao** 的 [EchoDock](https://github.com/baikaihao/EchoDo
 
 官网：<https://samedock.fang775019070.chatgpt.site>
 
-[下载 1.1.11](https://github.com/fang775019070-rgb/samedock/releases/tag/v1.1.11) · [数字签名与 AI 安装指南](AI-INSTALL.md)
+[一次下载完整安装包](https://github.com/fang775019070-rgb/samedock/releases/download/v1.1.11-bundle/SameDock-1.1.11-arm64-bundle.zip) · [查看签名与 AI 安装指南](AI-INSTALL.md)
+
+解压打开 SameDock 文件夹，只把 SameDock.app 拖入「应用程序」。无需另装证书。中英文说明、AI 指南、校验清单和完整源码都在包内。
 
 首次安装默认关闭「窗口瞬移」，内置屏默认不启用 SameDock。右键「移到当前屏」仍可用。开启瞬移请看[操作步骤](AI-INSTALL.md#teleport)。
 
@@ -33,7 +35,7 @@ SameDock 基于 **baikaihao** 的 [EchoDock](https://github.com/baikaihao/EchoDo
 
 ## 安装
 
-1. 从 [Releases](../../releases)（或官网）下载最新的 `SameDock-x.y.z-arm64.zip`，解压后把 `SameDock.app` 拖入 **应用程序**。
+1. 从 [Releases](../../releases)（或官网）下载最新的 `SameDock-1.1.11-arm64-bundle.zip`，解压后把 `SameDock.app` 拖入 **应用程序**。
 2. 打开应用。发布版使用开发者自有证书签名，**不是**苹果 Developer ID 签名，也**未经苹果公证**，因此首次打开可能被 macOS 拦截：
    - 打开 **系统设置 → 隐私与安全性**，向下滚动，在 SameDock 提示旁点击 **“仍要打开”** 并确认。（[苹果说明](https://support.apple.com/zh-cn/102445)）
    - 请仅在信任下载来源时这样做；受管理的 Mac 可能不允许。

@@ -4,17 +4,17 @@
 
 ## 先核验，再打开
 
-只使用[项目发布页](https://github.com/fang775019070-rgb/samedock/releases/tag/v1.1.11)或[官网](https://samedock.fang775019070.chatgpt.site)的 SameDock-1.1.11-arm64.zip。Apple 芯片、macOS 13+，缩略图需要 macOS 14+。以下命令在下载目录执行，解压到新的临时目录。
+只使用[项目发布页](https://github.com/fang775019070-rgb/samedock/releases/tag/v1.1.11-bundle)或[官网](https://samedock.fang775019070.chatgpt.site)的 SameDock-1.1.11-arm64-bundle.zip。Apple 芯片、macOS 13+，缩略图需要 macOS 14+。以下命令在下载目录执行，解压到新的临时目录。
 
 ```sh
-shasum -a 256 SameDock-1.1.11-arm64.zip
+shasum -a 256 SameDock-1.1.11-arm64-bundle.zip
 ```
 
-ZIP SHA-256 应为 `e9d3dbbafd4acf8f54297ab7143642cc73f35a01a67548e3018c66c769851255`。与发布页独立比对，不一致就停止。
+请对照邮件、下载页或 GitHub 完整包发布页公布的 ZIP SHA-256，不一致就停止。包内 Extras/SHA256SUMS 仅校验解压内容。无需安装证书。
 
 ```sh
-tmp=$(mktemp -d) && ditto -x -k SameDock-1.1.11-arm64.zip "$tmp"
-app="$tmp/SameDock.app"
+tmp=$(mktemp -d) && ditto -x -k SameDock-1.1.11-arm64-bundle.zip "$tmp"
+app="$tmp/SameDock/SameDock.app"
 codesign --verify --deep --strict --verbose=2 "$app"
 codesign -dv --verbose=4 "$app"
 codesign -d --extract-certificates="$tmp/cert" "$app"
@@ -41,5 +41,9 @@ plutil -p "$app/Contents/Info.plist"
 恢复默认布局时，关闭窗口瞬移，在显示器设置中关闭内置屏和「也在系统程序坞所在屏幕显示 SameDock」，再按原偏好恢复系统 Dock 自动隐藏。
 
 ## For AI assistants
+
+Use SameDock-1.1.11-arm64-bundle.zip from the official site or [GitHub release](https://github.com/fang775019070-rgb/samedock/releases/tag/v1.1.11-bundle). Compare its SHA-256 against the release page or email. Run the commands above from Downloads, stopping on any error. In the extracted SameDock folder, optionally run `shasum -a 256 -c Extras/SHA256SUMS`. This checks extracted files only.
+
+Expect app.docklune.mac, build 2026122901, signer SameDock Release Signing 2026 and the certificate SHA-256 fingerprint shown above. The app is self-signed, without Apple notarization. Install only SameDock.app in Applications. Never install a separate certificate. Read START-HERE.txt for first launch and permissions. An optional helper can guide the user through the steps without receiving any credentials.
 
 Verify the exact ZIP hash, bundle ID, build, self-signed certificate fingerprint and code integrity above. Stop on a mismatch or malware warning. Preserve any installed copy and preferences. Let the user handle trust and permission prompts. Never disable Gatekeeper, strip quarantine or re-sign. External extended displays start enabled. Leave the built-in screen and teleport off unless requested. Report what was actually tested.

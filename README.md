@@ -8,7 +8,9 @@ SameDock is a fork of [EchoDock](https://github.com/baikaihao/EchoDock) by **bai
 
 Website: <https://samedock.fang775019070.chatgpt.site>
 
-[Download 1.1.11](https://github.com/fang775019070-rgb/samedock/releases/tag/v1.1.11) · [Signature verification and AI setup](AI-INSTALL.md)
+[Download the complete ZIP](https://github.com/fang775019070-rgb/samedock/releases/download/v1.1.11-bundle/SameDock-1.1.11-arm64-bundle.zip) · [View signature and AI instructions](AI-INSTALL.md)
+
+Open the extracted SameDock folder. Drag only SameDock.app to Applications. No separate certificate is needed. Bilingual instructions, AI guide, checksums and source are included.
 
 Window teleport and SameDock on the built-in display start off. Right-click to move a window manually. To enable teleport with a built-in display, turn on Dock auto-hide in System Settings when prompted, then click Check & Enable. SameDock also appears on the built-in and native Dock screens. This pauses thumbnails. Turning teleport off leaves display settings unchanged.
 
@@ -33,7 +35,7 @@ Removing a pinned app from SameDock also removes its pin from the system Dock.
 
 ## Install
 
-1. Download the latest `SameDock-x.y.z-arm64.zip` from [Releases](../../releases) (or from the website), unzip it and move `SameDock.app` to **Applications**.
+1. Download the latest `SameDock-1.1.11-arm64-bundle.zip` from [Releases](../../releases) (or from the website), unzip it and move `SameDock.app` to **Applications**.
 2. Open it. Release builds are signed with the developer's own certificate. They are **not** signed with an Apple Developer ID and **not notarized** by Apple, so macOS may block the first launch:
    - Open **System Settings → Privacy & Security**, scroll down, and click **Open Anyway** next to the SameDock message, then confirm. ([Apple's instructions](https://support.apple.com/102445))
    - Only do this if you trust the download. Managed Macs may not allow it.

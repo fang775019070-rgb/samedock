@@ -1,0 +1,22 @@
+SameDock 1.1.11  ·  Apple silicon  ·  macOS 13+
+
+安装只需拖动 SameDock.app
+退出旧版，把 SameDock.app 拖入「应用程序」，从那里打开。无需另装证书、签名工具或源码。
+应用已自签名，未经 Apple 公证。首次打开若提示无法验证开发者，请先核对下载来源和 ZIP 的 SHA-256。确认信任后，可在「系统设置 → 隐私与安全性」选择「仍要打开」。如提示损坏或恶意软件，请停止。
+按需授予辅助功能权限。最小化缩略图需要 macOS 14+ 和屏幕录制权限。
+外接扩展屏默认启用。内置屏和窗口瞬移默认关闭，更新保留已保存的选择。
+图文教程 https://samedock.fang775019070.chatgpt.site/install?lang=zh
+
+Install only SameDock.app
+Quit the previous version, drag SameDock.app to Applications and open it there. No separate certificate, signing tool or source installation is required.
+The app is self-signed and is not notarized by Apple. If macOS cannot verify the developer, check the ZIP hash and source first. Only if you trust the app, use System Settings → Privacy & Security → Open Anyway. Stop if macOS reports damage or malware.
+Grant Accessibility for window control. Minimized thumbnails require macOS 14+ and Screen Recording.
+External extended displays start enabled. The built-in display and window teleport are opt-in. Updates preserve saved choices.
+Illustrated guide https://samedock.fang775019070.chatgpt.site/install?lang=en
+
+可选资料 / Optional files
+Extras/AI-INSTALL.md  ·  AI 安装与签名核验 / AI setup and signature checks
+Extras/Source  ·  完整源码与许可 / Source and license (AGPL-3.0-only)
+Extras/SHA256SUMS  ·  解压后文件校验 / Checksums of extracted files
+ZIP 校验值见邮件、下载页或发布页 / Compare the ZIP hash with the email, download page or release page.
+https://github.com/fang775019070-rgb/samedock/releases/tag/v1.1.11-bundle
