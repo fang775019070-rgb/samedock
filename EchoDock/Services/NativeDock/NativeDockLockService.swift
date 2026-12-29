@@ -396,6 +396,12 @@ enum NativeDockLockGeometry {
         }
         return NativeDockLockEdge(rawValue: value)
     }
+
+    /// Sharing the system Dock's screen must not warp the pointer onto that
+    /// edge. The existing tap still only blocks other displays.
+    static func allowsEdgeRelocation(showCompanionOnNativeDockScreen: Bool) -> Bool {
+        !showCompanionOnNativeDockScreen
+    }
 }
 
 /// Keeps the system Dock on one display by blocking only its edge-trigger
@@ -452,6 +458,7 @@ final class NativeDockLockService {
     private var runLoopSource: CFRunLoopSource?
     private var isRunning = false
     private var isEnabled = false
+    private var suppressesEdgeRelocation = false
     private var isRelocating = false
     private var targetDisplayID: CGDirectDisplayID?
     private var displays: [NativeDockLockDisplayGeometry] = []
@@ -518,8 +525,10 @@ final class NativeDockLockService {
     func configure(
         enabled: Bool,
         targetDisplayID: CGDirectDisplayID?,
-        displays: [DisplayDescriptor]
+        displays: [DisplayDescriptor],
+        suppressesEdgeRelocation: Bool = false
     ) {
+        self.suppressesEdgeRelocation = suppressesEdgeRelocation
         let geometry = displays.map { descriptor in
             NativeDockLockDisplayGeometry(
                 displayID: descriptor.displayID,
@@ -1065,9 +1074,11 @@ final class NativeDockLockService {
         detectCurrentDockDisplay(displays: displays, edge: edge) { [weak self] observed, isFresh in
             guard let self, isFresh, self.eventTap != nil, self.targetDisplayID == targetDisplayID else { return }
             self.currentDockDisplayID = observed
-            if observed == targetDisplayID {
+            if observed == targetDisplayID || self.suppressesEdgeRelocation {
                 self.cancelRelocation()
-                self.status = .active
+                if observed == targetDisplayID {
+                    self.status = .active
+                }
                 return
             }
             guard forceRelocation || (self.status != .relocating && self.status != .verificationFailed) else { return }

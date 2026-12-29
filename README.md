@@ -2,17 +2,19 @@
 
 **Your Dock. Every screen.** · [简体中文](README.zh-CN.md)
 
-SameDock is a free, open-source macOS app that shows a Dock on the other screens of a multi-display Mac. It follows the system Dock: the same apps, running indicators and minimized-window thumbnails appear on every screen you enable, while the screen that currently hosts the macOS Dock is left alone so the two never overlap.
+SameDock brings your Mac’s Dock to external displays. Switch apps and restore windows on the screen you’re using, without moving the pointer back to your laptop.
 
 SameDock is a fork of [EchoDock](https://github.com/baikaihao/EchoDock) by **baikaihao**, and is licensed under the **GNU AGPL v3.0 only** like the original. See [Credits and license](#credits-and-license).
 
 Website: <https://samedock.fang775019070.chatgpt.site>
 
-> Screenshots: none are included yet.
+[Download 1.1.11](https://github.com/fang775019070-rgb/samedock/releases/tag/v1.1.11) · [Signature verification and AI setup](AI-INSTALL.md)
+
+Window teleport and SameDock on the built-in display start off. Right-click to move a window manually. To enable teleport with a built-in display, turn on Dock auto-hide in System Settings when prompted, then click Check & Enable. SameDock also appears on the built-in and native Dock screens. This pauses thumbnails. Turning teleport off leaves display settings unchanged.
 
 ## Features
 
-- **A Dock on each enabled display.** Bottom, left, right or top position. The display with the system Dock is detected and excluded automatically; new displays can be enabled automatically.
+- **A Dock on each enabled display.** Bottom, left, right or top position. All external extended displays are enabled automatically, including newly connected screens. Mirrored copies are skipped.
 - **Follows the system Dock.** Pinned apps, running apps and indicators are read from the macOS Dock. You can switch apps, show or hide them, quit them and restore their windows from any screen.
 - **Minimized-window thumbnails** (macOS 14+). They appear in SameDock as in the system Dock; click one to restore that window. Captures are limited to the Dock's own item area, kept in memory only, and never written to disk or uploaded.
 - **Trash and Eject.** Drop files to move them to Trash (with undo), or drop a mounted disk to eject it safely.
@@ -21,7 +23,7 @@ Website: <https://samedock.fang775019070.chatgpt.site>
 - **Native Dock placement helper:** optionally pin the macOS Dock to a chosen display.
 - English and Simplified Chinese interface (follows the macOS language). Launch at Login. No analytics, no accounts, no automatic network updates.
 
-SameDock does not replace or modify the macOS Dock and does not change hardware display limits.
+Removing a pinned app from SameDock also removes its pin from the system Dock.
 
 ## Requirements
 
@@ -32,7 +34,7 @@ SameDock does not replace or modify the macOS Dock and does not change hardware 
 ## Install
 
 1. Download the latest `SameDock-x.y.z-arm64.zip` from [Releases](../../releases) (or from the website), unzip it and move `SameDock.app` to **Applications**.
-2. Open it. Release builds are signed with the developer's own certificate. They are **not** signed with an Apple Developer ID and **not notarized** by Apple, so macOS will block the first launch:
+2. Open it. Release builds are signed with the developer's own certificate. They are **not** signed with an Apple Developer ID and **not notarized** by Apple, so macOS may block the first launch:
    - Open **System Settings → Privacy & Security**, scroll down, and click **Open Anyway** next to the SameDock message, then confirm. ([Apple's instructions](https://support.apple.com/102445))
    - Only do this if you trust the download. Managed Macs may not allow it.
 3. Follow the two permission steps SameDock shows on first launch (see below). If macOS asks you to quit and reopen the app, do so.
@@ -55,7 +57,7 @@ Turning a feature off in SameDock does not revoke the macOS permission; you can 
 Needs an Apple silicon Mac with Xcode or Apple's Command Line Tools (Swift 5.9+).
 
 ```sh
-git clone https://github.com/<your-account>/samedock.git
+git clone https://github.com/fang775019070-rgb/samedock.git
 cd samedock
 
 # Build an ad-hoc signed app into a new folder (the script refuses to overwrite).

@@ -36,11 +36,13 @@ enum DockPanelPresentationPolicy {
     static func mode(
         autoHide: Bool,
         autoHideInFullScreen: Bool,
-        isFullScreenActive: Bool
+        isFullScreenActive: Bool,
+        forceVisible: Bool = false
     ) -> DockPanelPresentationMode {
         if autoHideInFullScreen, isFullScreenActive {
             return .suppressed
         }
+        if forceVisible { return .alwaysVisible }
         return autoHide ? .autoHidden : .alwaysVisible
     }
 }
@@ -285,6 +287,16 @@ final class DockPanelController {
         }) else { return 0 }
         return max(screen.safeAreaInsets.top, screen.frame.maxY - screen.visibleFrame.maxY)
     }
+    private var panelAnchorDisplay: CGRect {
+        guard let screen = NSScreen.screens.first(where: {
+            ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == descriptor.displayID
+        }) else { return descriptor.frame }
+        return CompanionEdgeClearance.panelDisplayRect(
+            frame: descriptor.frame,
+            visibleFrame: screen.visibleFrame,
+            position: position
+        )
+    }
     private var maximumPanelLength: CGFloat {
         max(160, (position.isVertical ? descriptor.frame.height - topInset : descriptor.frame.width) - 24)
     }
@@ -293,7 +305,8 @@ final class DockPanelController {
         DockPanelPresentationPolicy.mode(
             autoHide: preferences.autoHide,
             autoHideInFullScreen: preferences.autoHideInFullScreen,
-            isFullScreenActive: isFullScreenActive
+            isFullScreenActive: isFullScreenActive,
+            forceVisible: preferences.showCompanionOnNativeDockScreen
         )
     }
 
@@ -342,6 +355,8 @@ final class DockPanelController {
         iconProvider: ApplicationIconProvider = .shared,
         onItemAction: @escaping (DockItem) -> Void,
         onItemContextAction: @escaping (DockItem, DockItemContextAction) -> Void,
+        onItemActionWithDisplay: ((DockItem, DisplayDescriptor) -> Void)? = nil,
+        onItemContextActionWithDisplay: ((DockItem, DockItemContextAction, DisplayDescriptor) -> Void)? = nil,
         contextMenuStateProvider: @escaping (DockItem) -> DockItemContextMenuState,
         onDropRequest: @escaping (DockDropRequest) -> Bool,
         fileUndoAction: FileUndoMenuAction? = nil
@@ -363,8 +378,22 @@ final class DockPanelController {
         contentView.fileDragRegionProvider = { [weak self] in
             self?.fileDragRegion
         }
-        contentView.onItemAction = onItemAction
-        contentView.onItemContextAction = onItemContextAction
+        contentView.onItemAction = { [weak self] item in
+            guard let self else { return }
+            if let onItemActionWithDisplay {
+                onItemActionWithDisplay(item, self.descriptor)
+            } else {
+                onItemAction(item)
+            }
+        }
+        contentView.onItemContextAction = { [weak self] item, action in
+            guard let self else { return }
+            if let onItemContextActionWithDisplay {
+                onItemContextActionWithDisplay(item, action, self.descriptor)
+            } else {
+                onItemContextAction(item, action)
+            }
+        }
         contentView.onItemContextMenuStateRequest = contextMenuStateProvider
         contentView.onDropRequest = onDropRequest
         contentView.fileUndoAction = fileUndoAction ?? .unavailable
@@ -770,7 +799,7 @@ final class DockPanelController {
             contentView.needsLayout = true
             contentView.layoutSubtreeIfNeeded()
         } else {
-            setPanelFrame(position.panelFrame(size: size, display: descriptor.frame, topInset: topInset))
+            setPanelFrame(position.panelFrame(size: size, display: panelAnchorDisplay, topInset: topInset))
         }
         if shouldDisplay, state.allowsTooltipPresentation {
             reconcileCurrentPointer()
@@ -1028,7 +1057,7 @@ final class DockPanelController {
     private func anchorContentToPendingPanelFrame() {
         let size = contentView.frame.size
         guard size.width > 0, size.height > 0 else { return }
-        let targetFrame = position.panelFrame(size: size, display: descriptor.frame, topInset: topInset)
+        let targetFrame = position.panelFrame(size: size, display: panelAnchorDisplay, topInset: topInset)
         presentationView.setPresentedOrigin(DockPanelContentAnchorPolicy.contentOrigin(
             panelFrame: panel.frame,
             targetPanelFrame: targetFrame
@@ -1050,7 +1079,7 @@ final class DockPanelController {
 
     private func resizePanel(to size: NSSize) {
         guard size.width > 0, size.height > 0 else { return }
-        let targetFrame = position.panelFrame(size: size, display: descriptor.frame, topInset: topInset)
+        let targetFrame = position.panelFrame(size: size, display: panelAnchorDisplay, topInset: topInset)
         guard !NSEqualRects(panel.frame, targetFrame) else {
             presentationView.setPresentedOrigin(.zero)
             return
@@ -1113,15 +1142,16 @@ final class DockPanelController {
             maximumPanelLength,
             position.layoutSize(for: panel.frame.size).width + preferences.iconSize + iconSpacing
         )
+        let anchor = panelAnchorDisplay
         var frame = position.panelFrame(
             size: position.layoutSize(for: NSSize(width: reservedWidth, height: contentView.dockBodyHeight)),
-            display: descriptor.frame, topInset: topInset
+            display: anchor, topInset: topInset
         )
         switch position {
-        case .bottom: frame.size.height = frame.maxY - descriptor.frame.minY; frame.origin.y = descriptor.frame.minY
-        case .top: frame.size.height = descriptor.frame.maxY - frame.minY
-        case .left: frame.size.width = frame.maxX - descriptor.frame.minX; frame.origin.x = descriptor.frame.minX
-        case .right: frame.size.width = descriptor.frame.maxX - frame.minX
+        case .bottom: frame.size.height = frame.maxY - anchor.minY; frame.origin.y = anchor.minY
+        case .top: frame.size.height = anchor.maxY - frame.minY
+        case .left: frame.size.width = frame.maxX - anchor.minX; frame.origin.x = anchor.minX
+        case .right: frame.size.width = anchor.maxX - frame.minX
         }
         return frame
     }

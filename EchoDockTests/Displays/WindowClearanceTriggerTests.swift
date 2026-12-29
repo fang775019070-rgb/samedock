@@ -22,11 +22,12 @@ struct WindowClearanceTriggerTests {
     }
 
     private func trigger(first: Bool = false, changed: Bool = false, user: TimeInterval? = nil,
-                         placed: Bool = false, recent: Int = 0) -> WindowClearanceTriggerPolicy.Trigger? {
+                         placed: Bool = false, recent: Int = 0, retry: Bool = false) -> WindowClearanceTriggerPolicy.Trigger? {
         WindowClearanceTriggerPolicy.trigger(
             isFirstEvaluation: first, frameChanged: changed,
             lastUserInteraction: user.map { now.addingTimeInterval(-$0) },
-            isUserPlaced: placed, recentAdjustmentCount: recent, now: now)
+            isUserPlaced: placed, recentAdjustmentCount: recent,
+            isReservationRetry: retry, now: now)
     }
 
     @Test func zoomedWordWindowIsShortenedToTheBar() throws {
@@ -66,5 +67,65 @@ struct WindowClearanceTriggerTests {
         #expect(trigger(changed: true, recent: cap - 1) == .applicationChange)
         #expect(trigger(changed: true, recent: cap) == nil)
         #expect(trigger(first: true, recent: cap) == nil)
+    }
+
+    @Test func failedOrUndoneReservationIsRetriedButAUserDragIsNot() {
+        // Excel stayed at maxY 2036; the reserved bottom is 1950. Word stayed at 1950; its bottom is 1910.
+        #expect(!WindowReservationRetryPolicy.writeClearedDock(appliedMaxY: 2036, targetMaxY: 1950))
+        #expect(!WindowReservationRetryPolicy.writeClearedDock(appliedMaxY: 1950, targetMaxY: 1910))
+        #expect(WindowReservationRetryPolicy.writeClearedDock(appliedMaxY: 1950, targetMaxY: 1950))
+        #expect(WindowReservationRetryPolicy.writeClearedDock(appliedMaxY: 1910, targetMaxY: 1910))
+        #expect(WindowReservationRetryPolicy.shouldRetry(writeClearedDock: false, userDriven: false, previousAttempts: 0))
+        #expect(WindowReservationRetryPolicy.shouldRetry(
+            writeClearedDock: false, userDriven: false,
+            previousAttempts: WindowReservationRetryPolicy.maximumAttempts - 1))
+        #expect(!WindowReservationRetryPolicy.shouldRetry(
+            writeClearedDock: false, userDriven: false,
+            previousAttempts: WindowReservationRetryPolicy.maximumAttempts))
+        #expect(!WindowReservationRetryPolicy.shouldRetry(writeClearedDock: true, userDriven: false, previousAttempts: 0))
+        #expect(!WindowReservationRetryPolicy.shouldRetry(writeClearedDock: false, userDriven: true, previousAttempts: 0))
+        #expect(trigger(retry: true) == .failedReservation)
+        #expect(trigger(recent: WindowClearanceTriggerPolicy.maximumAdjustmentsPerBurst, retry: true) == .failedReservation)
+        #expect(trigger(placed: true, retry: true) == nil)
+        #expect(trigger(user: 0, retry: true) == nil)
+        #expect(trigger(changed: true, user: 0) == nil)
+        #expect(trigger(changed: true, user: 0.5) == nil)
+    }
+
+    @Test func visibleFrameZoomIsNotAUserPlacementAndStaysPending() {
+        #expect(!WindowReservationPlacementPolicy.shouldRecordUserPlacement(
+            frameChanged: true,
+            mouseDriven: true,
+            isVisibleFrameZoom: true))
+        #expect(WindowReservationPlacementPolicy.shouldRecordUserPlacement(
+            frameChanged: true,
+            mouseDriven: true,
+            isVisibleFrameZoom: false))
+        #expect(!WindowReservationPlacementPolicy.shouldRecordUserPlacement(
+            frameChanged: false,
+            mouseDriven: true,
+            isVisibleFrameZoom: false))
+        #expect(WindowReservationRetryPolicy.shouldScheduleFollowUp(
+            writeClearedDock: false,
+            userPlaced: false,
+            isVisibleFrameZoom: true,
+            shortAttemptsExhausted: true,
+            followUpAttempts: 0))
+        #expect(!WindowReservationRetryPolicy.shouldScheduleFollowUp(
+            writeClearedDock: false,
+            userPlaced: true,
+            isVisibleFrameZoom: true,
+            shortAttemptsExhausted: true,
+            followUpAttempts: 0))
+        #expect(WindowReservationRetryPolicy.shouldRetryOnActivation(
+            userPlaced: false,
+            isVisibleFrameZoom: true,
+            followUpAttempts: 1,
+            alreadyCleared: false))
+        #expect(!WindowReservationRetryPolicy.shouldRetryOnActivation(
+            userPlaced: false,
+            isVisibleFrameZoom: true,
+            followUpAttempts: 1,
+            alreadyCleared: true))
     }
 }

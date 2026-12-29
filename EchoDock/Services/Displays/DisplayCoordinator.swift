@@ -8,8 +8,8 @@ final class DisplayCoordinator {
     private let fullScreenMonitor: FullScreenDisplayMonitor
     private let inputCandidateMonitor: InputCandidateWindowMonitor
     private let iconProvider: ApplicationIconProvider
-    private let onItemAction: (DockItem) -> Void
-    private let onItemContextAction: (DockItem, DockItemContextAction) -> Void
+    private let onItemAction: (DockItem, DisplayDescriptor) -> Void
+    private let onItemContextAction: (DockItem, DockItemContextAction, DisplayDescriptor) -> Void
     private let contextMenuStateProvider: (DockItem) -> DockItemContextMenuState
     private let onDropRequest: (DockDropRequest) -> Bool
     private let fileUndoAction: FileUndoMenuAction
@@ -47,8 +47,8 @@ final class DisplayCoordinator {
         fullScreenMonitor: FullScreenDisplayMonitor? = nil,
         inputCandidateMonitor: InputCandidateWindowMonitor? = nil,
         iconProvider: ApplicationIconProvider = .shared,
-        onItemAction: @escaping (DockItem) -> Void,
-        onItemContextAction: @escaping (DockItem, DockItemContextAction) -> Void = { _, _ in },
+        onItemAction: @escaping (DockItem, DisplayDescriptor) -> Void,
+        onItemContextAction: @escaping (DockItem, DockItemContextAction, DisplayDescriptor) -> Void = { _, _, _ in },
         contextMenuStateProvider: @escaping (DockItem) -> DockItemContextMenuState = { _ in .unavailable },
         onDropRequest: @escaping (DockDropRequest) -> Bool = { _ in false },
         fileUndoAction: FileUndoMenuAction? = nil
@@ -248,15 +248,28 @@ final class DisplayCoordinator {
         // or side edge is the permission-free fallback; the menu bar is ignored.
         let inferred = displays.max { edgeInset($0) < edgeInset($1) }
             .flatMap { edgeInset($0) > 1 ? $0.displayID : nil }
-        lastNativeDockDisplayID = NativeDockPlacementPolicy.excludedDisplay(
-            observed: nativeDockDisplayProvider(), previous: lastNativeDockDisplayID,
-            inferred: inferred, available: Set(displays.map(\.displayID)))
+        let availableDisplayIDs = Set(displays.map(\.displayID))
+        let retainedNativeDisplay = NativeDockPlacementPolicy.retainedNativeDisplay(
+            observed: nativeDockDisplayProvider(),
+            previous: lastNativeDockDisplayID,
+            inferred: inferred,
+            available: availableDisplayIDs
+        )
+        if let retainedNativeDisplay {
+            lastNativeDockDisplayID = retainedNativeDisplay
+        } else if lastNativeDockDisplayID.map(availableDisplayIDs.contains) != true {
+            lastNativeDockDisplayID = nil
+        }
 
         let eligible = displays.filter {
             !$0.isMirrorSecondary
                 && preferences.isEnabled
                 && preferences.isDisplayEnabled($0.identity)
-                && NativeDockPlacementPolicy.mayShowCompanion(on: $0.displayID, nativeDisplay: lastNativeDockDisplayID)
+                && NativeDockPlacementPolicy.mayShowCompanion(
+                    on: $0.displayID,
+                    nativeDisplay: lastNativeDockDisplayID,
+                    allowNativeDockScreen: preferences.permitsNativeDockScreen($0)
+                )
         }
         let eligibleIdentities = Set(eligible.map(\.identity))
         if preferences.autoHideInFullScreen, !eligible.isEmpty {
@@ -277,12 +290,20 @@ final class DisplayCoordinator {
             if let existing = panels[display.identity] {
                 panel = existing
             } else {
+                let itemAction = onItemAction
+                let contextAction = onItemContextAction
                 panel = DockPanelController(
                     descriptor: display,
                     preferences: preferences,
                     iconProvider: iconProvider,
-                    onItemAction: onItemAction,
-                    onItemContextAction: onItemContextAction,
+                    onItemAction: { _ in },
+                    onItemContextAction: { _, _ in },
+                    onItemActionWithDisplay: { item, clickedDisplay in
+                        itemAction(item, clickedDisplay)
+                    },
+                    onItemContextActionWithDisplay: { item, action, clickedDisplay in
+                        contextAction(item, action, clickedDisplay)
+                    },
                     contextMenuStateProvider: contextMenuStateProvider,
                     onDropRequest: onDropRequest,
                     fileUndoAction: fileUndoAction

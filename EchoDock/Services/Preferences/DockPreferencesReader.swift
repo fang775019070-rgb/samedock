@@ -7,6 +7,7 @@ struct DockPreferenceEntry: Equatable {
     let bookmarkData: Data?
     let fallbackName: String?
     let sourceOrder: Int
+    var persistentGUID: Int64? = nil
 }
 
 /// Ordering affects presentation, but does not require re-reading an app bundle.
@@ -94,12 +95,24 @@ final class DockPreferencesReader: DockPreferencesReading {
                 primaryURL: primaryURL,
                 bookmarkData: bookmarkData,
                 fallbackName: fallbackName,
-                sourceOrder: index
+                sourceOrder: index,
+                persistentGUID: persistentGUID(in: row)
             )
         }
     }
 
-    private static func parseFileURL(from rawValue: Any?) -> URL? {
+    static func persistentGUID(in row: [String: Any]) -> Int64? {
+        int64(row["GUID"]) ?? int64((row["tile-data"] as? [String: Any])?["GUID"])
+    }
+
+    private static func int64(_ value: Any?) -> Int64? {
+        if let number = value as? NSNumber {
+            return number.int64Value
+        }
+        return nil
+    }
+
+    static func parseFileURL(from rawValue: Any?) -> URL? {
         guard
             let fileData = rawValue as? [String: Any],
             let rawString = nonEmptyString(fileData["_CFURLString"])
@@ -162,7 +175,9 @@ final class ApplicationMetadataResolver: ApplicationMetadataResolving {
                 bundleIdentifier: metadata.bundleIdentifier ?? entry.bundleIdentifier,
                 applicationURL: metadata.url,
                 displayName: metadata.displayName ?? entry.fallbackName ?? metadata.url.deletingPathExtension().lastPathComponent,
-                sourceOrder: entry.sourceOrder
+                sourceOrder: entry.sourceOrder,
+                dockPreferenceFileURL: entry.primaryURL,
+                persistentGUID: entry.persistentGUID
             )
         }
 

@@ -420,6 +420,23 @@
         }
       }
     },
+    "dock.error.unableRemoveFromDock" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unable to remove %@ from the Dock"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法将 %@ 从程序坞中移除"
+          }
+        }
+      }
+    },
     "dock.error.unableQuit" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -539,6 +556,23 @@
         }
       }
     },
+    "dock.menu.moveToCurrentScreen" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Move to This Screen"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移到当前屏"
+          }
+        }
+      }
+    },
     "dock.menu.open" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -586,6 +620,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "退出"
+          }
+        }
+      }
+    },
+    "dock.menu.removeFromDock" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Remove from Dock"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "从程序坞中移除"
           }
         }
       }
@@ -1916,6 +1967,40 @@
         }
       }
     },
+    "settings.displays.companionOnNativeDock" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Also show SameDock on the system Dock’s screen"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "也在系统程序坞所在屏幕显示 SameDock"
+          }
+        }
+      }
+    },
+    "settings.displays.companionOnNativeDock.description" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SameDock can sit on the bottom edge where the system Dock was, and stays visible there. Turn on “Automatically hide and show the Dock” yourself in System Settings → Desktop & Dock. SameDock does not follow that auto-hide. This mode does not show minimized thumbnails. The system Dock can still appear briefly when an app bounces, a download finishes, or the pointer reaches the screen edge. In automatic mode, external displays follow their individual switches."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打开后，SameDock 可以出现在系统程序坞原来的底边，并保持常驻，不会跟着系统程序坞一起缩回。请在「系统设置 → 桌面与程序坞」中自行打开「自动隐藏并显示程序坞」。此模式不显示最小化缩略图。鼠标滑到底边、应用弹跳或下载完成时，系统程序坞仍可能短暂出现。自动模式下，外接扩展屏仍按各自开关显示。"
+          }
+        }
+      }
+    },
     "settings.displays.title" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -1997,6 +2082,43 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "启用 SameDock"
+          }
+        }
+      }
+    },
+    "teleport.setup" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "In System Settings → Desktop & Dock, turn on “Automatically hide and show the Dock” for all displays. Return here and confirm to enable SameDock on the built-in screen and the system Dock screen. Minimized thumbnails will pause. Turning off teleport later leaves display settings unchanged."}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "请在「系统设置 → 桌面与程序坞」打开「自动隐藏并显示程序坞」，此设置影响所有屏幕。回到这里确认后，将在内置屏和系统程序坞所在屏幕启用 SameDock，并暂停最小化缩略图。以后关闭瞬移会保留显示设置。"}}}},
+    "teleport.confirm" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Check & Enable"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "检查并开启"}}}},
+    "teleport.retry" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Dock auto-hide is still off. Check the setting and try again."}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "尚未检测到系统程序坞自动隐藏，请检查后重试。"}}}},
+    "settings.general.moveWindowsToCurrentScreen" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Move windows to this screen"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将窗口移到当前屏幕"
+          }
+        }
+      }
+    },
+    "settings.general.moveWindowsToCurrentScreen.description" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "On an external display, a left click brings the window to that SameDock. A window already there is left in place."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在外接屏幕上，左键点击会把窗口带到这块 SameDock。已经在当前屏幕上的窗口保持不动。"
           }
         }
       }
@@ -2370,6 +2492,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "设置…"
+          }
+        }
+      }
+    },
+    "statusItem.windowTeleport" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Window Teleport"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "窗口瞬移"
           }
         }
       }

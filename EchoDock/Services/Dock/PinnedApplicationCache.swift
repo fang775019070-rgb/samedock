@@ -42,7 +42,9 @@ final class PinnedApplicationCache: PinnedApplicationCaching {
                 bundleIdentifier: relocalized.bundleIdentifier,
                 applicationURL: relocalized.applicationURL,
                 displayName: relocalized.displayName,
-                sourceOrder: relocalized.sourceOrder
+                sourceOrder: relocalized.sourceOrder,
+                dockPreferenceFileURL: relocalized.dockPreferenceFileURL,
+                persistentGUID: relocalized.persistentGUID
             )
         }
         lastSavedApplications = payload.version == Self.currentVersion ? payload.applications : nil

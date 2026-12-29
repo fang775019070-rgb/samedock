@@ -3,6 +3,17 @@
 Condensed from the project's release notes. SameDock is a fork of
 [EchoDock](https://github.com/baikaihao/EchoDock); earlier history belongs to that project.
 
+## SameDock 1.1.11 · 2026122901
+
+在外接屏直接切换应用、恢复窗口，无需把鼠标移回笔记本。适用于 Apple 芯片 Mac，需 macOS 13 或更高版本。
+
+- 首次安装默认关闭「窗口瞬移」，自动识别并启用所有外接扩展屏，内置屏默认不显示 SameDock。已保存的选择会保留。
+- 在菜单栏开启「窗口瞬移」。有可用内置屏时，按引导手动打开系统程序坞自动隐藏，返回点「检查并开启」。检测通过后，SameDock 会同时启用内置屏和系统程序坞所在屏幕。此模式暂停最小化缩略图。关闭瞬移会保留显示设置。
+- 可右键选择「移到当前屏」。改进窗口避让重试和固定应用同步。从程序坞移除固定项目也会修改系统 Dock。
+- 下载 **SameDock-1.1.11-arm64.zip**，解压后移入「应用程序」。更新前请退出旧版。使用自签名证书，未获 Apple 公证。请先核对 SHA-256，再看[签名与 AI 安装指南](https://github.com/fang775019070-rgb/samedock/blob/v1.1.11/AI-INSTALL.md)。
+
+**English** · Apple silicon, macOS 13+. Window teleport and SameDock on the built-in display start off. To opt in with a built-in display, enable system Dock auto-hide manually and confirm in SameDock. This pauses minimized thumbnails. Self-signed, not notarized. Verify the ZIP before opening. [English instructions](https://github.com/fang775019070-rgb/samedock/blob/v1.1.11/README.md).
+
 ## 1.1.10 — 2026-11-12
 - Windows are kept clear of the SameDock bar after the app itself moves, zooms or restores them (e.g. a Word document zoomed to full height), and windows already open when SameDock starts are checked once. Windows the user drags over the bar are left alone; adjustments per window are capped so SameDock never fights an app.
 

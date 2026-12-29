@@ -1,6 +1,7 @@
 import AppKit
 import ApplicationServices
 import CoreGraphics
+import os
 
 private func windowReservationObserverCallback(
     _ observer: AXObserver,
@@ -20,6 +21,18 @@ private enum WindowReservationEvaluationReason: Hashable {
     case passiveRefresh
     case moved
     case resized
+    /// A reservation write did not clear the Dock, or the app put the overlap back.
+    case reservationRetry
+    /// A visible-frame zoom that still overlaps after the short retries.
+    case reservationFollowUp
+}
+
+private let reservationLog = Logger(subsystem: "app.docklune.mac", category: "window-reservation")
+
+private struct PendingClearance {
+    let element: AXUIElement
+    let processIdentifier: pid_t
+    var followUpAttempts: Int
 }
 
 private extension Set where Element == WindowReservationEvaluationReason {
@@ -62,6 +75,10 @@ final class WindowReservationWorker {
     /// Windows the user last moved or resized themselves; not swept again.
     private var userPlacedWindows: [AXUIElement] = []
     private var clearanceAdjustments: [(element: AXUIElement, at: Date)] = []
+    /// Retries already scheduled after a reservation write failed or was undone.
+    private var failedReservationAttempts: [(element: AXUIElement, count: Int)] = []
+    /// Visible-frame zooms that still overlap after the short retry burst.
+    private var pendingClearances: [PendingClearance] = []
     private var displayGeometries: [WindowReservationDisplayGeometry] = []
     private var lifecycleGeneration: UInt64 = 0
     private var evaluationRevision: UInt64 = 0
@@ -122,6 +139,8 @@ final class WindowReservationWorker {
         userInteractions.removeAll()
         userPlacedWindows.removeAll()
         clearanceAdjustments.removeAll()
+        failedReservationAttempts.removeAll()
+        pendingClearances.removeAll()
         displayGeometries.removeAll()
         isStarted = false
     }
@@ -189,20 +208,29 @@ final class WindowReservationWorker {
             if isWorkspaceRecoveryScheduled {
                 return
             }
+            reservationLog.info("reservation geometries empty")
             restoreManagedWindows()
             removeAllAccessibilityObservers()
             displayGeometries.removeAll()
             return
         }
 
+        let gainedDisplay = !Set(nextDisplayGeometries.map(\.identity))
+            .subtracting(previousDisplayGeometries.map(\.identity))
+            .isEmpty
         let shouldRefreshApplications = refreshAllWindows
             || previousDisplayGeometries.isEmpty
+            || gainedDisplay
+        if previousDisplayGeometries != nextDisplayGeometries {
+            logReservationGeometries(nextDisplayGeometries)
+        }
         displayGeometries = nextDisplayGeometries
         if previousDisplayGeometries != nextDisplayGeometries {
             reconcileManagedWindows()
         }
         guard shouldRefreshApplications else { return }
 
+        let sweepNewReservation = previousDisplayGeometries.isEmpty || gainedDisplay
         let applications = workspace.runningApplications.filter(isEligibleApplication)
         let runningProcessIdentifiers = Set(applications.map(\.processIdentifier))
         for processIdentifier in observedApplications.keys
@@ -213,9 +241,8 @@ final class WindowReservationWorker {
             }
         }
         applications.forEach(ensureAccessibilityObserver)
-        // When reservation starts (launch or turned on), sweep existing windows once.
-        let sweep = previousDisplayGeometries.isEmpty
-        applications.forEach { refreshWindows(processIdentifier: $0.processIdentifier, sweep: sweep) }
+        // When reservation starts, or a screen begins reserving, sweep existing windows once.
+        applications.forEach { refreshWindows(processIdentifier: $0.processIdentifier, sweep: sweepNewReservation) }
     }
 
     fileprivate func enqueueAccessibilityNotification(observer: AXObserver, element: AXUIElement, name: String) {
@@ -543,6 +570,7 @@ final class WindowReservationWorker {
         }
         ensureAccessibilityObserver(for: application)
         refreshWindows(processIdentifier: application.processIdentifier)
+        retryPendingClearances(for: application.processIdentifier)
     }
 
     private func refreshReservationActivationIfNeeded() {
@@ -562,6 +590,7 @@ final class WindowReservationWorker {
         removeAccessibilityObserver(processIdentifier: processIdentifier)
         managedWindows.removeAll { $0.processIdentifier == processIdentifier }
         pendingEvaluations.removeAll { $0.processIdentifier == processIdentifier }
+        pendingClearances.removeAll { $0.processIdentifier == processIdentifier }
         mutationSuppressions.removeAll {
             processIdentifierOfElement($0.element) == processIdentifier
         }
@@ -725,6 +754,20 @@ final class WindowReservationWorker {
         processIdentifier: pid_t,
         reason: WindowReservationEvaluationReason = .passiveRefresh
     ) {
+        scheduleEvaluation(
+            of: window,
+            processIdentifier: processIdentifier,
+            reason: reason,
+            after: Self.evaluationDelay
+        )
+    }
+
+    private func scheduleEvaluation(
+        of window: AXUIElement,
+        processIdentifier: pid_t,
+        reason: WindowReservationEvaluationReason,
+        after delay: TimeInterval
+    ) {
         evaluationRevision &+= 1
         let revision = evaluationRevision
         let generation = lifecycleGeneration
@@ -742,7 +785,7 @@ final class WindowReservationWorker {
             ))
         }
 
-        executor.asyncAfter(deadline: .now() + Self.evaluationDelay) { [weak self] in
+        executor.asyncAfter(deadline: .now() + delay) { [weak self] in
             self?.finishScheduledEvaluation(
                 of: window,
                 processIdentifier: processIdentifier,
@@ -766,12 +809,21 @@ final class WindowReservationWorker {
               request.revision == revision else {
             return
         }
-        if WindowEdgeSnapInteractionPolicy.shouldDeferUntilMouseRelease(
+        let mouseIsDown = Self.pressedMouseButtons != 0
+        let waitsForClearance = request.reasons.contains(.reservationRetry)
+            || request.reasons.contains(.reservationFollowUp)
+        let retryWaitsForMouse = waitsForClearance
+            && request.reasons.edgeSnapInteraction == nil
+            && mouseIsDown
+        if retryWaitsForMouse || WindowEdgeSnapInteractionPolicy.shouldDeferUntilMouseRelease(
             interaction: request.reasons.edgeSnapInteraction,
             pressedMouseButtons: Self.pressedMouseButtons
         ) {
-            // Still dragging: the change belongs to the user.
-            recordUserInteractionIfMouseIsDown(window)
+            // Still dragging: a move or resize belongs to the user. A pending
+            // reservation retry just waits; the click itself is not a placement.
+            if !retryWaitsForMouse {
+                recordUserInteractionIfMouseIsDown(window)
+            }
             executor.asyncAfter(deadline: .now() + Self.evaluationDelay) { [weak self] in
                 self?.finishScheduledEvaluation(
                     of: window,
@@ -801,7 +853,12 @@ final class WindowReservationWorker {
               let currentFrame = accessibilityFrame(of: window) else {
             return
         }
-        guard !isProtectedFullScreen(window, frame: currentFrame) else { return }
+        guard !isProtectedFullScreen(window, frame: currentFrame) else {
+            if overlapsReservedDock(currentFrame) {
+                logReservationSkip("fullscreen", pid: processIdentifier, frame: currentFrame)
+            }
+            return
+        }
 
         guard reservationShouldBeActive else {
             evaluateManagedWindowWhileInactive(window, currentFrame: currentFrame)
@@ -814,6 +871,7 @@ final class WindowReservationWorker {
                 currentFrame,
                 managed.reservedFrame
             ) {
+                clearPendingClearance(window)
                 return
             }
             // A user-initiated move or resize takes ownership of the new frame.
@@ -822,65 +880,120 @@ final class WindowReservationWorker {
         }
 
         guard isOrdinaryResizableWindow(window) else {
+            if overlapsReservedDock(currentFrame) {
+                logReservationSkip("not-writable", pid: processIdentifier, frame: currentFrame)
+            }
             return
         }
         let isFirstEvaluation = consumeFirstEvaluation(of: window)
         let frameChanged = reasons.contains(.moved) || reasons.contains(.resized)
+        let isReservationRetry = reasons.contains(.reservationRetry) || reasons.contains(.reservationFollowUp)
         let now = Date()
         let lastUserInteraction = userInteractions.last { elementsAreEqual($0.element, window) }?.at
-        if frameChanged,
-           WindowClearanceTriggerPolicy.isUserDriven(lastUserInteraction: lastUserInteraction, now: now) {
-            if !userPlacedWindows.contains(where: { elementsAreEqual($0, window) }) {
-                userPlacedWindows.append(window)
-            }
+        let mouseDriven = frameChanged && WindowClearanceTriggerPolicy.isUserDriven(
+            lastUserInteraction: lastUserInteraction,
+            now: now
+        )
+        let zoomedToVisibleFrame = WindowReservationPlacementPolicy.isVisibleFrameZoom(
+            currentFrame,
+            displays: displayGeometries
+        )
+        if zoomedToVisibleFrame {
+            // Activation, or Office writing the system visible frame back, is not a drag.
+            userPlacedWindows.removeAll { elementsAreEqual($0, window) }
+        } else if WindowReservationPlacementPolicy.shouldRecordUserPlacement(
+            frameChanged: frameChanged,
+            mouseDriven: mouseDriven,
+            isVisibleFrameZoom: false
+        ), !userPlacedWindows.contains(where: { elementsAreEqual($0, window) }) {
+            userPlacedWindows.append(window)
         }
+        let userPlaced = userPlacedWindows.contains { elementsAreEqual($0, window) }
+        let retryBlocked = userPlaced || (mouseDriven && !zoomedToVisibleFrame)
+
+        func rememberReservation(_ adjustment: WindowReservationAdjustment, appliedFrame: CGRect) {
+            managedWindows.append(ManagedWindow(
+                element: window,
+                processIdentifier: processIdentifier,
+                originalFrame: currentFrame,
+                reservedFrame: appliedFrame,
+                displayIdentity: adjustment.displayIdentity
+            ))
+            scheduleReservationVerification(of: window, processIdentifier: processIdentifier)
+        }
+
+        clearanceAdjustments.removeAll { now.timeIntervalSince($0.at) > WindowClearanceTriggerPolicy.burstInterval }
+        let clearanceTrigger = WindowClearanceTriggerPolicy.trigger(
+            isFirstEvaluation: isFirstEvaluation,
+            frameChanged: frameChanged,
+            lastUserInteraction: lastUserInteraction,
+            isUserPlaced: userPlacedWindows.contains { elementsAreEqual($0, window) },
+            recentAdjustmentCount: clearanceAdjustments.filter { elementsAreEqual($0.element, window) }.count,
+            isReservationRetry: isReservationRetry,
+            now: now
+        )
+        let appearingAdjustment = clearanceTrigger == nil ? nil : WindowReservationGeometryPolicy.appearingWindowAdjustment(
+            for: currentFrame,
+            displays: displayGeometries,
+            regions: input.snapRegions
+        )
 
         if let adjustment = WindowReservationGeometryPolicy.adjustment(
             for: currentFrame,
             displays: displayGeometries
-        ), let appliedFrame = setAccessibilityFrame(
-            adjustment.targetFrame,
-            of: window
-        ), appliedFrame.maxY <= adjustment.targetFrame.maxY
-            + WindowReservationGeometryPolicy.defaultFrameTolerance {
-            managedWindows.append(ManagedWindow(
-                element: window,
+        ) {
+            if let appliedFrame = appliedReservationFrame(
+                adjustment,
+                of: window,
+                processIdentifier: processIdentifier
+            ) {
+                rememberReservation(adjustment, appliedFrame: appliedFrame)
+                return
+            }
+            if let adjustment = appearingAdjustment,
+               let appliedFrame = appliedReservationFrame(
+                adjustment,
+                of: window,
+                processIdentifier: processIdentifier
+               ) {
+                clearanceAdjustments.append((window, now))
+                userPlacedWindows.removeAll { elementsAreEqual($0, window) }
+                rememberReservation(adjustment, appliedFrame: appliedFrame)
+                return
+            }
+            scheduleFailedReservationRetry(
+                of: window,
                 processIdentifier: processIdentifier,
-                originalFrame: currentFrame,
-                reservedFrame: appliedFrame,
-                displayIdentity: adjustment.displayIdentity
-            ))
+                retryBlocked: retryBlocked,
+                isVisibleFrameZoom: zoomedToVisibleFrame
+            )
             return
         }
 
-        clearanceAdjustments.removeAll { now.timeIntervalSince($0.at) > WindowClearanceTriggerPolicy.burstInterval }
-        if WindowClearanceTriggerPolicy.trigger(
-               isFirstEvaluation: isFirstEvaluation,
-               frameChanged: frameChanged,
-               lastUserInteraction: lastUserInteraction,
-               isUserPlaced: userPlacedWindows.contains { elementsAreEqual($0, window) },
-               recentAdjustmentCount: clearanceAdjustments.filter { elementsAreEqual($0.element, window) }.count,
-               now: now
-           ) != nil,
-           let adjustment = WindowReservationGeometryPolicy.appearingWindowAdjustment(
-               for: currentFrame,
-               displays: displayGeometries,
-               regions: input.snapRegions
-           ), let appliedFrame = setAccessibilityFrame(
-               adjustment.targetFrame,
-               of: window
-           ), appliedFrame.maxY <= adjustment.targetFrame.maxY
-               + WindowReservationGeometryPolicy.defaultFrameTolerance {
-            clearanceAdjustments.append((window, now))
-            userPlacedWindows.removeAll { elementsAreEqual($0, window) }
-            managedWindows.append(ManagedWindow(
-                element: window,
-                processIdentifier: processIdentifier,
-                originalFrame: currentFrame,
-                reservedFrame: appliedFrame,
-                displayIdentity: adjustment.displayIdentity
-            ))
+        if let adjustment = appearingAdjustment {
+            if let appliedFrame = appliedReservationFrame(
+                adjustment,
+                of: window,
+                processIdentifier: processIdentifier
+            ) {
+                clearanceAdjustments.append((window, now))
+                userPlacedWindows.removeAll { elementsAreEqual($0, window) }
+                rememberReservation(adjustment, appliedFrame: appliedFrame)
+            } else {
+                scheduleFailedReservationRetry(
+                    of: window,
+                    processIdentifier: processIdentifier,
+                    retryBlocked: retryBlocked,
+                    isVisibleFrameZoom: zoomedToVisibleFrame
+                )
+            }
             return
+        }
+
+        if pendingClearances.contains(where: { elementsAreEqual($0.element, window) }) {
+            let reason = alreadyCleared(currentFrame) ? "already-clear" : "no-adjustment"
+            logReservationSkip(reason, pid: processIdentifier, frame: currentFrame)
+            clearPendingClearance(window)
         }
 
         guard let interaction = reasons.edgeSnapInteraction,
@@ -1038,6 +1151,8 @@ final class WindowReservationWorker {
         userInteractions.removeAll { elementsAreEqual($0.element, window) }
         userPlacedWindows.removeAll { elementsAreEqual($0, window) }
         clearanceAdjustments.removeAll { elementsAreEqual($0.element, window) }
+        failedReservationAttempts.removeAll { elementsAreEqual($0.element, window) }
+        pendingClearances.removeAll { elementsAreEqual($0.element, window) }
     }
 
     private func markForFirstEvaluation(_ window: AXUIElement) {
@@ -1061,6 +1176,264 @@ final class WindowReservationWorker {
                 || now.timeIntervalSince($0.at) > WindowClearanceTriggerPolicy.burstInterval
         }
         userInteractions.append((window, now))
+    }
+
+    /// Applies a reservation once. When the primary AX order leaves maxY
+    /// uncleared (Office on a visible-frame zoom), try alternate orders in the
+    /// same pass before counting the attempt as failed. Chrome clearing on the
+    /// first write is not rewritten.
+    private func appliedReservationFrame(
+        _ adjustment: WindowReservationAdjustment,
+        of window: AXUIElement,
+        processIdentifier: pid_t
+    ) -> CGRect? {
+        let current = accessibilityFrame(of: window)
+        var strategies = WindowReservationFrameApplyPolicy.strategiesForApply(
+            current: current,
+            target: adjustment.targetFrame
+        )
+        var attempted: Set<WindowReservationApplyStrategy> = []
+        while let strategy = strategies.first {
+            strategies.removeFirst()
+            guard attempted.insert(strategy).inserted else { continue }
+            let applied = setAccessibilityFrame(
+                adjustment.targetFrame,
+                of: window,
+                strategy: strategy
+            )
+            let cleared = applied.map {
+                WindowReservationRetryPolicy.writeClearedDock(
+                    appliedMaxY: $0.maxY,
+                    targetMaxY: adjustment.targetFrame.maxY
+                )
+            } ?? false
+            logReservationWrite(
+                pid: processIdentifier,
+                targetMaxY: adjustment.targetFrame.maxY,
+                appliedMaxY: applied?.maxY,
+                cleared: cleared,
+                strategy: strategy,
+                window: window
+            )
+            if cleared, let applied {
+                return applied
+            }
+            let next = WindowReservationFrameApplyPolicy.alternates(
+                after: strategy,
+                writeClearedDock: false
+            ).filter { !attempted.contains($0) }
+            strategies.append(contentsOf: next)
+        }
+        return nil
+    }
+
+    private func scheduleFailedReservationRetry(
+        of window: AXUIElement,
+        processIdentifier: pid_t,
+        retryBlocked: Bool,
+        isVisibleFrameZoom: Bool
+    ) {
+        let previous = failedReservationAttemptCount(for: window)
+        if WindowReservationRetryPolicy.shouldRetry(
+            writeClearedDock: false,
+            userDriven: retryBlocked,
+            previousAttempts: previous
+        ) {
+            recordFailedReservationAttempt(for: window)
+            let attempt = failedReservationAttemptCount(for: window)
+            reservationLog.info("reservation short-retry pid=\(String(processIdentifier), privacy: .public) attempt=\(attempt, privacy: .public)")
+            scheduleEvaluation(
+                of: window,
+                processIdentifier: processIdentifier,
+                reason: .reservationRetry,
+                after: WindowReservationRetryPolicy.retryDelay
+            )
+            return
+        }
+
+        let userPlaced = userPlacedWindows.contains { elementsAreEqual($0, window) }
+        let followUps = followUpAttemptCount(for: window)
+        let shortAttemptsExhausted = previous >= WindowReservationRetryPolicy.maximumAttempts
+        guard WindowReservationRetryPolicy.shouldScheduleFollowUp(
+            writeClearedDock: false,
+            userPlaced: userPlaced,
+            isVisibleFrameZoom: isVisibleFrameZoom,
+            shortAttemptsExhausted: shortAttemptsExhausted,
+            followUpAttempts: followUps
+        ) else {
+            let reason = userPlaced ? "user-placed" : (shortAttemptsExhausted ? "given-up" : "not-zoom")
+            logReservationSkip(reason, pid: processIdentifier, frame: accessibilityFrame(of: window))
+            if shortAttemptsExhausted || userPlaced {
+                clearPendingClearance(window)
+            }
+            return
+        }
+        let attempt = recordFollowUpAttempt(for: window, processIdentifier: processIdentifier)
+        reservationLog.info("reservation follow-up pid=\(String(processIdentifier), privacy: .public) attempt=\(attempt, privacy: .public)")
+        scheduleEvaluation(
+            of: window,
+            processIdentifier: processIdentifier,
+            reason: .reservationFollowUp,
+            after: WindowReservationRetryPolicy.followUpDelay
+        )
+    }
+
+    private func scheduleReservationVerification(of window: AXUIElement, processIdentifier: pid_t) {
+        let generation = lifecycleGeneration
+        executor.asyncAfter(deadline: .now() + WindowReservationRetryPolicy.followUpDelay) { [weak self] in
+            self?.verifyReservation(of: window, processIdentifier: processIdentifier, generation: generation)
+        }
+    }
+
+    private func verifyReservation(
+        of window: AXUIElement,
+        processIdentifier: pid_t,
+        generation: UInt64
+    ) {
+        guard isStarted, lifecycleGeneration == generation,
+              let index = managedWindowIndex(for: window),
+              let frame = accessibilityFrame(of: window) else { return }
+        let reserved = managedWindows[index].reservedFrame
+        if WindowReservationRetryPolicy.writeClearedDock(
+            appliedMaxY: frame.maxY,
+            targetMaxY: reserved.maxY
+        ) {
+            clearFailedReservationAttempts(for: window)
+            clearPendingClearance(window)
+            let maxY = String(format: "%.1f", frame.maxY)
+            reservationLog.info("reservation kept pid=\(String(processIdentifier), privacy: .public) maxY=\(maxY, privacy: .public)")
+            return
+        }
+        let zoomed = WindowReservationPlacementPolicy.isVisibleFrameZoom(frame, displays: displayGeometries)
+        if zoomed {
+            userPlacedWindows.removeAll { elementsAreEqual($0, window) }
+        }
+        let now = Date()
+        let lastUserInteraction = userInteractions.last { elementsAreEqual($0.element, window) }?.at
+        let mouseDriven = WindowClearanceTriggerPolicy.isUserDriven(
+            lastUserInteraction: lastUserInteraction,
+            now: now
+        )
+        let userPlaced = userPlacedWindows.contains { elementsAreEqual($0, window) }
+        scheduleFailedReservationRetry(
+            of: window,
+            processIdentifier: processIdentifier,
+            retryBlocked: userPlaced || (mouseDriven && !zoomed),
+            isVisibleFrameZoom: zoomed
+        )
+    }
+
+    private func retryPendingClearances(for processIdentifier: pid_t) {
+        for pending in pendingClearances where pending.processIdentifier == processIdentifier {
+            let placed = userPlacedWindows.contains { elementsAreEqual($0, pending.element) }
+            guard WindowReservationRetryPolicy.shouldRetryOnActivation(
+                userPlaced: placed,
+                isVisibleFrameZoom: true,
+                followUpAttempts: pending.followUpAttempts,
+                alreadyCleared: false
+            ) else {
+                logReservationSkip(
+                    placed ? "user-placed" : "given-up",
+                    pid: processIdentifier,
+                    frame: accessibilityFrame(of: pending.element)
+                )
+                continue
+            }
+            reservationLog.info("reservation activation-retry pid=\(String(processIdentifier), privacy: .public) followUp=\(pending.followUpAttempts, privacy: .public)")
+            scheduleEvaluation(
+                of: pending.element,
+                processIdentifier: processIdentifier,
+                reason: .reservationFollowUp,
+                after: Self.evaluationDelay
+            )
+        }
+    }
+
+    private func followUpAttemptCount(for window: AXUIElement) -> Int {
+        pendingClearances.first { elementsAreEqual($0.element, window) }?.followUpAttempts ?? 0
+    }
+
+    private func recordFollowUpAttempt(for window: AXUIElement, processIdentifier: pid_t) -> Int {
+        if let index = pendingClearances.firstIndex(where: { elementsAreEqual($0.element, window) }) {
+            pendingClearances[index].followUpAttempts += 1
+            return pendingClearances[index].followUpAttempts
+        }
+        pendingClearances.append(PendingClearance(
+            element: window,
+            processIdentifier: processIdentifier,
+            followUpAttempts: 1
+        ))
+        return 1
+    }
+
+    private func clearPendingClearance(_ window: AXUIElement) {
+        pendingClearances.removeAll { elementsAreEqual($0.element, window) }
+    }
+
+    private func overlapsReservedDock(_ frame: CGRect) -> Bool {
+        guard let display = WindowReservationGeometryPolicy.bestDisplay(for: frame, displays: displayGeometries),
+              !display.availableFrame.isNull else {
+            return false
+        }
+        return frame.maxY > display.availableFrame.maxY + WindowReservationGeometryPolicy.defaultFrameTolerance
+            && frame.minY < display.availableFrame.maxY
+    }
+
+    private func alreadyCleared(_ frame: CGRect) -> Bool {
+        guard let display = WindowReservationGeometryPolicy.bestDisplay(for: frame, displays: displayGeometries),
+              !display.availableFrame.isNull else {
+            return false
+        }
+        return WindowReservationRetryPolicy.writeClearedDock(
+            appliedMaxY: frame.maxY,
+            targetMaxY: display.availableFrame.maxY
+        )
+    }
+
+    private func logReservationGeometries(_ geometries: [WindowReservationDisplayGeometry]) {
+        let summary = geometries.map { geometry in
+            let available = geometry.availableFrame.isNull ? -1 : geometry.availableFrame.maxY
+            return "\(geometry.identity.rawValue):h=\(Int(geometry.reservedHeight.rounded())):maxY=\(Int(available.rounded()))"
+        }.joined(separator: " ")
+        reservationLog.info("reservation geometries \(summary, privacy: .public)")
+    }
+
+    private func logReservationSkip(_ reason: String, pid: pid_t, frame: CGRect?) {
+        let maxY = frame.map { String(format: "%.1f", $0.maxY) } ?? "-"
+        reservationLog.info("reservation skip pid=\(String(pid), privacy: .public) reason=\(reason, privacy: .public) maxY=\(maxY, privacy: .public)")
+    }
+
+    private func logReservationWrite(
+        pid: pid_t,
+        targetMaxY: CGFloat,
+        appliedMaxY: CGFloat?,
+        cleared: Bool,
+        strategy: WindowReservationApplyStrategy,
+        window: AXUIElement
+    ) {
+        let applied = appliedMaxY.map { String(format: "%.1f", $0) } ?? "-"
+        let target = String(format: "%.1f", targetMaxY)
+        let clearedText = cleared ? "1" : "0"
+        let short = failedReservationAttemptCount(for: window)
+        let follow = followUpAttemptCount(for: window)
+        let strategyText = strategy.rawValue
+        reservationLog.info("reservation write pid=\(String(pid), privacy: .public) targetMaxY=\(target, privacy: .public) appliedMaxY=\(applied, privacy: .public) cleared=\(clearedText, privacy: .public) short=\(short, privacy: .public) followUp=\(follow, privacy: .public) strategy=\(strategyText, privacy: .public)")
+    }
+
+    private func failedReservationAttemptCount(for window: AXUIElement) -> Int {
+        failedReservationAttempts.first { elementsAreEqual($0.element, window) }?.count ?? 0
+    }
+
+    private func recordFailedReservationAttempt(for window: AXUIElement) {
+        if let index = failedReservationAttempts.firstIndex(where: { elementsAreEqual($0.element, window) }) {
+            failedReservationAttempts[index].count += 1
+        } else {
+            failedReservationAttempts.append((window, 1))
+        }
+    }
+
+    private func clearFailedReservationAttempts(for window: AXUIElement) {
+        failedReservationAttempts.removeAll { elementsAreEqual($0.element, window) }
     }
 
     private func managedWindowIndex(for window: AXUIElement) -> Int? {
@@ -1156,7 +1529,8 @@ final class WindowReservationWorker {
 
     private func setAccessibilityFrame(
         _ frame: CGRect,
-        of element: AXUIElement
+        of element: AXUIElement,
+        strategy: WindowReservationApplyStrategy? = nil
     ) -> CGRect? {
         guard frame.width > 0, frame.height > 0,
               budget.canContinue, context.current.revision == input.revision,
@@ -1178,7 +1552,20 @@ final class WindowReservationWorker {
         }
 
         let currentFrame = accessibilityFrame(of: element)
-        if currentFrame.map({ $0.width > frame.width || $0.height > frame.height }) == true {
+        let resolved = strategy ?? WindowReservationFrameApplyPolicy.primary(
+            current: currentFrame,
+            target: frame
+        )
+        switch resolved {
+        case .heightOnlyKeepTop:
+            // Office visible-frame zooms often revert when position is written.
+            // Shrinking height alone keeps the top and lowers maxY.
+            _ = setAccessibilityAttributeValue(
+                element,
+                kAXSizeAttribute as CFString,
+                sizeValue
+            )
+        case .sizeThenPosition:
             _ = setAccessibilityAttributeValue(
                 element,
                 kAXSizeAttribute as CFString,
@@ -1189,7 +1576,14 @@ final class WindowReservationWorker {
                 kAXPositionAttribute as CFString,
                 pointValue
             )
-        } else {
+            // A few apps constrain size relative to their current origin. Reapply
+            // position after sizing so the top edge remains anchored.
+            _ = setAccessibilityAttributeValue(
+                element,
+                kAXPositionAttribute as CFString,
+                pointValue
+            )
+        case .positionThenSize:
             _ = setAccessibilityAttributeValue(
                 element,
                 kAXPositionAttribute as CFString,
@@ -1199,15 +1593,13 @@ final class WindowReservationWorker {
                 element,
                 kAXSizeAttribute as CFString,
                 sizeValue
+            )
+            _ = setAccessibilityAttributeValue(
+                element,
+                kAXPositionAttribute as CFString,
+                pointValue
             )
         }
-        // A few apps constrain size relative to their current origin. Reapply
-        // position after sizing so the top edge remains anchored.
-        _ = setAccessibilityAttributeValue(
-            element,
-            kAXPositionAttribute as CFString,
-            pointValue
-        )
 
         guard let appliedFrame = accessibilityFrame(of: element) else { return nil }
         suppressMutations(for: element, expectedFrame: appliedFrame)

@@ -404,6 +404,9 @@ final class DockModelController {
     private let trashUndoService: TrashUndoService
     private let currentTime: () -> TimeInterval
     private let nativeContentSync: NativeDockContentSync?
+    private let pinnedApplicationRemover: DockPinnedApplicationRemoving
+    private let screenMover = MoveToCurrentScreenPerformer()
+    private var moveCancellation = MoveCancellation()
 
     private var pinnedApplications: [PinnedApplication] = []
     private var hasValidPinnedApplications = false
@@ -450,7 +453,8 @@ final class DockModelController {
         fileOperator: DockFileOperator? = nil,
         trashUndoService: TrashUndoService? = nil,
         currentTime: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
-        nativeContentSync: NativeDockContentSync? = nil
+        nativeContentSync: NativeDockContentSync? = nil,
+        pinnedApplicationRemover: DockPinnedApplicationRemoving? = nil
     ) {
         self.preferencesReader = preferencesReader
         self.metadataResolver = metadataResolver
@@ -474,6 +478,7 @@ final class DockModelController {
             ?? TrashUndoService(shortcutStore: shortcutStore)
         self.currentTime = currentTime
         self.nativeContentSync = nativeContentSync
+        self.pinnedApplicationRemover = pinnedApplicationRemover ?? SystemDockPinnedApplicationRemover()
     }
 
     func start() {
@@ -563,11 +568,27 @@ final class DockModelController {
         onFileUndoFailure?(messages.joined(separator: "\n"))
     }
 
-    func performPrimaryAction(for item: DockItem) {
+    func performPrimaryAction(for item: DockItem, on display: DisplayDescriptor? = nil) {
         let generation = invalidateWindowActions()
         activationService.invalidatePendingForegroundRequests()
         switch item.kind {
-        case .nativeDockItem(let id, _):
+        case .nativeDockItem(let id, let isWindow):
+            if isWindow, let display, preferences.moveWindowsToCurrentScreen {
+                let token = moveCancellation
+                screenMover.restoreThumbnail(
+                    title: item.displayName,
+                    fileURL: ThumbnailWindowBinder.documentURL(item.applicationURL),
+                    processIdentifiers: regularProcessIdentifiers(),
+                    targetDisplayID: display.displayID,
+                    token: token
+                ) { [weak self] outcome in
+                    guard let self, self.windowActionGeneration == generation, !token.isCancelled else { return }
+                    if outcome == .unbound || outcome == .noWindow {
+                        self.nativeContentSync?.press(id)
+                    }
+                }
+                return
+            }
             nativeContentSync?.press(id)
             return
         case .fileShortcut(_, _, let isAvailable):
@@ -589,14 +610,50 @@ final class DockModelController {
         let applications = currentRunningApplications(for: item)
         if applications.isEmpty {
             launchApplication(item)
-        } else {
+        } else if let display, preferences.moveWindowsToCurrentScreen {
+            let token = moveCancellation
             let processIdentifiers = applications.sorted(by: preferredApplication).map(\.processIdentifier)
-            let shouldMinimize = activationService.hasActiveVisibleApplication(applications)
-            applicationWindowService.restoreLastMinimizedWindow(processIdentifiers: processIdentifiers) { [weak self] result in
-                guard let self, self.isWindowActionCurrent(generation, targetProcessIdentifiers: processIdentifiers) else { return }
-                self.finishPrimaryWindowAction(result, item: item, applications: applications,
-                                               processIdentifiers: processIdentifiers, shouldMinimize: shouldMinimize, generation: generation)
+            screenMover.moveFrontWindow(
+                processIdentifiers: processIdentifiers,
+                targetDisplayID: display.displayID,
+                token: token
+            ) { [weak self] outcome in
+                guard let self, self.windowActionGeneration == generation, !token.isCancelled else { return }
+                switch outcome {
+                case .moved:
+                    self.activateRunningApplication(item, candidates: applications)
+                    self.runningMonitor.reconcile()
+                case .alreadyOnScreen, .noWindow, .unbound, .cancelled, .screenUnavailable, .timedOut:
+                    self.handleRunningApplicationClick(
+                        item,
+                        applications: applications,
+                        generation: generation
+                    )
+                }
             }
+        } else {
+            handleRunningApplicationClick(item, applications: applications, generation: generation)
+        }
+    }
+
+    private func handleRunningApplicationClick(
+        _ item: DockItem,
+        applications: [NSRunningApplication],
+        generation: UInt64
+    ) {
+        let processIdentifiers = applications.sorted(by: preferredApplication).map(\.processIdentifier)
+        let shouldMinimize = activationService.hasActiveVisibleApplication(applications)
+        applicationWindowService.restoreLastMinimizedWindow(processIdentifiers: processIdentifiers) { [weak self] result in
+            guard let self, self.isWindowActionCurrent(generation, targetProcessIdentifiers: processIdentifiers) else { return }
+            self.finishPrimaryWindowAction(result, item: item, applications: applications,
+                                           processIdentifiers: processIdentifiers, shouldMinimize: shouldMinimize, generation: generation)
+        }
+    }
+
+    private func regularProcessIdentifiers() -> [pid_t] {
+        workspace.runningApplications.compactMap { application in
+            guard application.activationPolicy == .regular, !application.isTerminated else { return nil }
+            return application.processIdentifier
         }
     }
 
@@ -662,6 +719,8 @@ final class DockModelController {
     @discardableResult
     private func invalidateWindowActions() -> UInt64 {
         windowActionGeneration &+= 1
+        moveCancellation.cancel()
+        moveCancellation = MoveCancellation()
         windowActionFrontmostPID = workspace.frontmostApplication?.processIdentifier
         applicationWindowService.invalidatePendingOperations()
         return windowActionGeneration
@@ -724,7 +783,15 @@ final class DockModelController {
         )
     }
 
-    func performContextAction(_ action: DockItemContextAction, for item: DockItem) {
+    func performContextAction(
+        _ action: DockItemContextAction,
+        for item: DockItem,
+        on display: DisplayDescriptor? = nil
+    ) {
+        if action == .moveToCurrentScreen {
+            moveToCurrentScreen(item, on: display)
+            return
+        }
         if case .nativeDockItem(let id, _) = item.kind {
             if action == .open { nativeContentSync?.press(id) }
             return
@@ -830,7 +897,71 @@ final class DockModelController {
                 trashUndoService.recordShortcutRemoval(snapshots)
                 publishIfNeeded()
             }
+
+        case .removeFromDock:
+            removePinnedApplication(item)
+
+        case .moveToCurrentScreen:
+            moveToCurrentScreen(item, on: nil)
         }
+    }
+
+    private func moveToCurrentScreen(_ item: DockItem, on display: DisplayDescriptor?) {
+        guard let display else { return }
+        let generation = invalidateWindowActions()
+        let token = moveCancellation
+        if case .nativeDockItem(_, true) = item.kind {
+            screenMover.restoreThumbnail(
+                title: item.displayName,
+                fileURL: ThumbnailWindowBinder.documentURL(item.applicationURL),
+                processIdentifiers: regularProcessIdentifiers(),
+                targetDisplayID: display.displayID,
+                token: token
+            ) { [weak self] _ in
+                guard self?.windowActionGeneration == generation else { return }
+            }
+            return
+        }
+        guard item.kind.isApplication, item.isRunning,
+              FileManager.default.fileExists(atPath: item.applicationURL.path) else { return }
+        let applications = currentRunningApplications(for: item)
+        let processIdentifiers = applications.sorted(by: preferredApplication).map(\.processIdentifier)
+        guard !processIdentifiers.isEmpty else { return }
+        screenMover.moveFrontWindow(
+            processIdentifiers: processIdentifiers,
+            targetDisplayID: display.displayID,
+            token: token
+        ) { [weak self] outcome in
+            guard let self, self.windowActionGeneration == generation, !token.isCancelled else { return }
+            if outcome == .moved || outcome == .alreadyOnScreen {
+                self.activateRunningApplication(item, candidates: applications)
+                self.runningMonitor.reconcile()
+            }
+        }
+    }
+
+    private func removePinnedApplication(_ item: DockItem) {
+        guard item.section == .pinned,
+              item.kind.isApplication,
+              !DockItemContextMenuBuilder.isFinder(item) else { return }
+        var urls: [URL] = []
+        if let source = item.dockPreferenceFileURL {
+            urls.append(source)
+        }
+        urls.append(item.applicationURL)
+        let target = DockPersistentAppRemoval.Target(
+            guid: item.persistentGUID,
+            bundleIdentifier: item.bundleIdentifier,
+            fileURLs: urls
+        )
+        guard pinnedApplicationRemover.removePinnedApplication(target) else {
+            showTemporaryFailure(
+                L10n.format("dock.error.unableRemoveFromDock", item.displayName),
+                identity: item.identity
+            )
+            return
+        }
+        refresh()
     }
 
     @discardableResult
@@ -910,7 +1041,9 @@ final class DockModelController {
                     bundleIdentifier: application.bundleIdentifier,
                     applicationURL: application.applicationURL,
                     displayName: application.displayName,
-                    sourceOrder: entry.sourceOrder
+                    sourceOrder: entry.sourceOrder,
+                    dockPreferenceFileURL: entry.primaryURL ?? application.dockPreferenceFileURL,
+                    persistentGUID: entry.persistentGUID ?? application.persistentGUID
                 )
             }
             let resolvedApplications = resolvedApplicationEntries

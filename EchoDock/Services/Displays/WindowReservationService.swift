@@ -1,5 +1,22 @@
 import AppKit
 import ApplicationServices
+import os
+
+enum WindowReservationConfiguration {
+    /// A forced-visible companion still needs its bottom gap. Leftover
+    /// `autoHide` must not turn reservation off in that mode. When the mode
+    /// is off, auto-hide keeps the existing behavior and disables reservation.
+    static func isActive(
+        reserveSpace: Bool,
+        dockEnabled: Bool,
+        autoHide: Bool,
+        companionStaysVisible: Bool
+    ) -> Bool {
+        guard reserveSpace, dockEnabled else { return false }
+        if companionStaysVisible { return true }
+        return !autoHide
+    }
+}
 
 struct WindowReservationInput: Equatable {
     var revision: UInt64 = 0
@@ -44,11 +61,14 @@ final class WindowReservationService {
     private let isReservationEnabled: () -> Bool
     private let isDockEnabled: () -> Bool
     private let isAutoHide: () -> Bool
+    private let companionStaysVisible: () -> Bool
     private let isDisplayEnabled: DisplayEnabledProvider
     private let reservationHeightProvider: ReservationHeightProvider
     private let snapRegionsProvider: SnapRegionsProvider
     private let dockPositionProvider: () -> DockPosition
+    private static let reservationLog = Logger(subsystem: "app.docklune.mac", category: "window-reservation")
     private let context = WindowReservationContext()
+    private var lastGeometrySummary = ""
     private var worker: WindowReservationWorker?
     private var executor: AccessibilityRunLoop?
     private var observers: [(NotificationCenter, NSObjectProtocol)] = []
@@ -67,6 +87,7 @@ final class WindowReservationService {
             isReservationEnabled: { preferences.reserveSpaceForWindows },
             isDockEnabled: { preferences.isEnabled },
             isAutoHide: { preferences.autoHide },
+            companionStaysVisible: { preferences.showCompanionOnNativeDockScreen },
             isDisplayEnabled: { preferences.isDisplayEnabled($0) },
             reservationHeightProvider: {
                 _ in WindowReservationMetrics.reservedHeight(iconSize: preferences.iconSize)
@@ -84,6 +105,7 @@ final class WindowReservationService {
         isReservationEnabled: @escaping () -> Bool,
         isDockEnabled: @escaping () -> Bool,
         isAutoHide: @escaping () -> Bool,
+        companionStaysVisible: @escaping () -> Bool = { false },
         isDisplayEnabled: @escaping DisplayEnabledProvider,
         reservationHeightProvider: @escaping ReservationHeightProvider,
         snapRegionsProvider: @escaping SnapRegionsProvider = { [] },
@@ -96,6 +118,7 @@ final class WindowReservationService {
         self.isReservationEnabled = isReservationEnabled
         self.isDockEnabled = isDockEnabled
         self.isAutoHide = isAutoHide
+        self.companionStaysVisible = companionStaysVisible
         self.isDisplayEnabled = isDisplayEnabled
         self.reservationHeightProvider = reservationHeightProvider
         self.snapRegionsProvider = snapRegionsProvider
@@ -158,7 +181,12 @@ final class WindowReservationService {
         let displays = topologyProvider.currentDisplays()
         let snapRegions = snapRegionsProvider()
         context.update(WindowReservationInput(
-            isConfigured: isReservationEnabled() && isDockEnabled() && !isAutoHide(),
+            isConfigured: WindowReservationConfiguration.isActive(
+                reserveSpace: isReservationEnabled(),
+                dockEnabled: isDockEnabled(),
+                autoHide: isAutoHide(),
+                companionStaysVisible: companionStaysVisible()
+            ),
             geometries: currentDisplayGeometries(visibleRegions: snapRegions),
             allDisplayFrames: displays.filter { !$0.isMirrorSecondary }.map { CGDisplayBounds($0.displayID) },
             snapRegions: snapRegions
@@ -166,10 +194,19 @@ final class WindowReservationService {
     }
 
     private func currentDisplayGeometries(visibleRegions: [WindowEdgeSnapRegion]) -> [WindowReservationDisplayGeometry] {
-        topologyProvider.currentDisplays().compactMap { descriptor in
-            guard !descriptor.isMirrorSecondary,
-                  isDisplayEnabled(descriptor.identity),
-                  let screen = screen(displayID: descriptor.displayID) else {
+        var notes: [String] = []
+        let geometries = topologyProvider.currentDisplays().compactMap { descriptor -> WindowReservationDisplayGeometry? in
+            let id = descriptor.identity.rawValue
+            if descriptor.isMirrorSecondary {
+                notes.append("\(id):mirror")
+                return nil
+            }
+            guard isDisplayEnabled(descriptor.identity) else {
+                notes.append("\(id):disabled")
+                return nil
+            }
+            guard let screen = screen(displayID: descriptor.displayID) else {
+                notes.append("\(id):no-screen")
                 return nil
             }
 
@@ -179,19 +216,38 @@ final class WindowReservationService {
                 cocoaDisplayFrame: descriptor.frame,
                 accessibilityDisplayFrame: accessibilityDisplayFrame
             )
+            let position = dockPositionProvider()
+            let baseHeight = reservationHeightProvider(descriptor)
+                + (position == .top ? max(screen.safeAreaInsets.top, screen.frame.maxY - screen.visibleFrame.maxY) : 0)
             let geometry = WindowReservationDisplayGeometry(
                 identity: descriptor.identity,
                 frame: accessibilityDisplayFrame,
                 visibleFrame: visibleFrame,
-                reservedHeight: reservationHeightProvider(descriptor)
-                    + (dockPositionProvider() == .top ? max(screen.safeAreaInsets.top, screen.frame.maxY - screen.visibleFrame.maxY) : 0),
-                position: dockPositionProvider()
+                reservedHeight: CompanionEdgeClearance.reservationHeight(
+                    baseHeight,
+                    frame: descriptor.frame,
+                    visibleFrame: screen.visibleFrame,
+                    position: position
+                ),
+                position: position
             )
-            // Display preferences alone do not prove a companion is present:
-            // the actual native Dock screen is deliberately excluded by panels.
-            return WindowReservationGeometryPolicy.visibleCompanionGeometry(
-                geometry, regions: visibleRegions)
+            // A display is reserved only when a visible companion published a
+            // region inside it. The native Dock screen is included once that
+            // companion is showing; it is not dropped here.
+            guard let reserved = WindowReservationGeometryPolicy.visibleCompanionGeometry(
+                geometry, regions: visibleRegions) else {
+                notes.append("\(id):no-companion")
+                return nil
+            }
+            notes.append("\(id):included:h=\(Int(reserved.reservedHeight.rounded()))")
+            return reserved
         }
+        let summary = notes.isEmpty ? "none" : notes.joined(separator: " ")
+        if summary != lastGeometrySummary {
+            lastGeometrySummary = summary
+            Self.reservationLog.info("reservation geometries \(summary, privacy: .public)")
+        }
+        return geometries
     }
 
     private func screen(displayID: CGDirectDisplayID) -> NSScreen? {

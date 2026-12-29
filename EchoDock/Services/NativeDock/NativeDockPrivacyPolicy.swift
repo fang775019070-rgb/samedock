@@ -179,6 +179,15 @@ struct NativeDockPrivacyPolicy {
     func mayCapture(permissionGranted: Bool) -> Bool {
         mayRead && thumbnailsEnabled && permissionGranted
     }
+
+    /// Stage Manager and a hidden system Dock make thumbnail surfaces unreliable.
+    /// Pinned-app reads stay on `mayRead` and do not use this switch.
+    static func allowsThumbnailCapture(
+        userEnabled: Bool,
+        showCompanionOnNativeDockScreen: Bool
+    ) -> Bool {
+        userEnabled && !showCompanionOnNativeDockScreen
+    }
 }
 
 enum NativeDockCaptureSourcePolicy {

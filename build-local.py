@@ -18,8 +18,8 @@ parser.add_argument('--allow-ad-hoc', action='store_true',
                     help='Development only: use a build-specific identity that cannot preserve permissions')
 parser.add_argument('--developer-id', action='store_true',
                     help='Public distribution: require an Apple Developer ID identity and secure timestamp')
-parser.add_argument('--version', default='1.1.10')
-parser.add_argument('--build-number', default='2026111202')
+parser.add_argument('--version', default='1.1.11')
+parser.add_argument('--build-number', default='2026122901')
 args = parser.parse_args()
 if args.allow_ad_hoc and args.signing_identity:
     parser.error('Choose a persistent signing identity or explicit development ad-hoc signing, not both.')

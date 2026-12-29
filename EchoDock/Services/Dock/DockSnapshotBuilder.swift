@@ -106,7 +106,7 @@ enum DockSnapshotBuilder {
         running: RunningApplicationRecord?,
         transientState: DockItemTransientState
     ) -> DockItem {
-        DockItem(
+        var item = DockItem(
             identity: pinned.identity,
             bundleIdentifier: pinned.bundleIdentifier,
             applicationURL: pinned.applicationURL,
@@ -118,5 +118,8 @@ enum DockSnapshotBuilder {
             isHidden: running?.isHidden ?? false,
             transientState: transientState
         )
+        item.dockPreferenceFileURL = pinned.dockPreferenceFileURL
+        item.persistentGUID = pinned.persistentGUID
+        return item
     }
 }

@@ -1,5 +1,17 @@
 import AppKit
 
+enum StatusItemWindowTeleportMenu {
+    static let titleKey = "statusItem.windowTeleport"
+
+    static func isChecked(moveWindowsToCurrentScreen: Bool) -> Bool {
+        moveWindowsToCurrentScreen
+    }
+
+    static func state(moveWindowsToCurrentScreen: Bool) -> NSControl.StateValue {
+        isChecked(moveWindowsToCurrentScreen: moveWindowsToCurrentScreen) ? .on : .off
+    }
+}
+
 @MainActor
 final class StatusItemController: NSObject, NSMenuDelegate {
     private let preferences: PreferencesStore
@@ -76,6 +88,19 @@ final class StatusItemController: NSObject, NSMenuDelegate {
 
     private func rebuildMenu() {
         menu.removeAllItems()
+
+        let teleportTitle = L10n.text(StatusItemWindowTeleportMenu.titleKey)
+        let teleportItem = NSMenuItem(
+            title: teleportTitle,
+            action: #selector(toggleWindowTeleport),
+            keyEquivalent: ""
+        )
+        teleportItem.target = self
+        teleportItem.state = StatusItemWindowTeleportMenu.state(
+            moveWindowsToCurrentScreen: preferences.moveWindowsToCurrentScreen
+        )
+        menu.addItem(teleportItem)
+        menu.addItem(.separator())
 
         let enabledTitle = preferences.isEnabled
             ? L10n.text("statusItem.hideEchoDock")
@@ -193,6 +218,11 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         button.alphaValue = preferences.isEnabled ? 1 : 0.5
     }
 
+    @objc private func toggleWindowTeleport() {
+        TeleportSetup.setEnabled(!preferences.moveWindowsToCurrentScreen, store: preferences)
+        refreshPreferenceState()
+    }
+
     @objc private func toggleEnabled() {
         preferences.isEnabled.toggle()
         refreshPreferenceState()
@@ -224,5 +254,59 @@ final class StatusItemController: NSObject, NSMenuDelegate {
 
     @objc private func quit() {
         NSApp.terminate(nil)
+    }
+}
+
+@MainActor
+final class TeleportSetup: NSObject {
+    static func apply(store: PreferencesStore, screens: [DisplayDescriptor],
+                      confirmed: Bool, autoHide: Bool) -> Bool {
+        guard confirmed else { return false }
+        if let panel = screens.first(where: { $0.isBuiltIn && !$0.isMirrorSecondary }) {
+            guard autoHide else { return false }
+            store.registerDisplays(screens)
+            store.showCompanionOnNativeDockScreen = true
+            store.setDisplayEnabled(true, identity: panel.identity)
+        }
+        store.moveWindowsToCurrentScreen = true
+        return true
+    }
+
+    static func setEnabled(_ enabled: Bool, store: PreferencesStore) {
+        guard enabled else { store.moveWindowsToCurrentScreen = false; return }
+        let topology = DisplayTopologyProvider()
+        let screens = topology.currentDisplays()
+        guard screens.contains(where: { $0.isBuiltIn && !$0.isMirrorSecondary }) else {
+            store.moveWindowsToCurrentScreen = true
+            return
+        }
+        let helper = TeleportSetup()
+        let alert = NSAlert()
+        alert.messageText = L10n.text("statusItem.windowTeleport")
+        let detail = L10n.text("teleport.setup")
+        alert.informativeText = detail
+        let button = NSButton(title: L10n.text("settings.displays.openDesktopDockSettings"),
+                              target: helper, action: #selector(openSettings))
+        button.sizeToFit()
+        alert.accessoryView = button
+        alert.addButton(withTitle: L10n.text("teleport.confirm"))
+        alert.addButton(withTitle: L10n.text("common.cancel"))
+        NSApp.activate(ignoringOtherApps: true)
+        withExtendedLifetime(helper) {
+            while alert.runModal() == .alertFirstButtonReturn {
+                let domain = "com.apple.dock" as CFString
+                CFPreferencesSynchronize(domain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost)
+                let hidden = CFPreferencesCopyValue("autohide" as CFString, domain,
+                    kCFPreferencesCurrentUser, kCFPreferencesAnyHost) as? Bool ?? false
+                if apply(store: store, screens: topology.currentDisplays(), confirmed: true, autoHide: hidden) { break }
+                alert.informativeText = L10n.text("teleport.retry") + "\n\n" + detail
+            }
+        }
+    }
+
+    @objc private func openSettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.Desktop-Settings.extension") {
+            NSWorkspace.shared.open(url)
+        }
     }
 }

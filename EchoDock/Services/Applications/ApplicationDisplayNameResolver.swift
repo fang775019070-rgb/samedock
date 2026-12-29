@@ -54,7 +54,9 @@ struct ApplicationDisplayNameResolver {
                 for: application.applicationURL,
                 fallbackName: application.displayName
             ),
-            sourceOrder: application.sourceOrder
+            sourceOrder: application.sourceOrder,
+            dockPreferenceFileURL: application.dockPreferenceFileURL,
+            persistentGUID: application.persistentGUID
         )
     }
 

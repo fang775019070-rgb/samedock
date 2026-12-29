@@ -106,7 +106,8 @@ final class NativeDockPolicyController {
         nativeDockLockService.configure(
             enabled: canProtectTarget,
             targetDisplayID: target?.displayID,
-            displays: displays
+            displays: displays,
+            suppressesEdgeRelocation: preferences.showCompanionOnNativeDockScreen
         )
 
         let state = NativeDockPolicyStateMachine.evaluate(

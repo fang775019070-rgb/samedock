@@ -7,7 +7,7 @@ SameDock is a modified version of EchoDock.
 - License: GNU Affero General Public License, version 3 only (AGPL-3.0-only). See LICENSE.
 
 Modifications: Copyright (C) 2026 fang775019070-rgb. Modified from EchoDock between
-2026-11-05 and 2026-11-12 (SameDock 1.1.0 to 1.1.10). Main changes: the SameDock
+2026-11-05 and 2026-12-29 (SameDock 1.1.0 to 1.1.11). Main changes: the SameDock
 name and code-drawn icon; automatic exclusion of the screen that hosts the system Dock
 and native Dock placement; syncing items and minimized-window thumbnails from the
 system Dock; privacy controls and lifecycle suspension; Trash/Eject handling;

@@ -541,6 +541,7 @@ enum WindowClearanceTriggerPolicy {
     enum Trigger: Equatable {
         case firstEvaluation
         case applicationChange
+        case failedReservation
     }
 
     /// A frame change within this time of a mouse-down frame change is the user's.
@@ -559,8 +560,17 @@ enum WindowClearanceTriggerPolicy {
         lastUserInteraction: Date?,
         isUserPlaced: Bool,
         recentAdjustmentCount: Int,
+        isReservationRetry: Bool = false,
         now: Date
     ) -> Trigger? {
+        // A failed or immediately undone write is not a user placement, and it
+        // is not counted against the burst cap that limits ordinary resizes.
+        if isReservationRetry {
+            if isUserPlaced || isUserDriven(lastUserInteraction: lastUserInteraction, now: now) {
+                return nil
+            }
+            return .failedReservation
+        }
         guard recentAdjustmentCount < maximumAdjustmentsPerBurst else { return nil }
         if frameChanged {
             if isUserDriven(lastUserInteraction: lastUserInteraction, now: now) { return nil }
@@ -568,5 +578,158 @@ enum WindowClearanceTriggerPolicy {
         }
         if isFirstEvaluation && !isUserPlaced { return .firstEvaluation }
         return nil
+    }
+}
+
+/// A reservation that missed its target, or that the app immediately undid,
+/// is applied again. The short burst handles an immediate undo. A window that
+/// is still zoomed to the system visible frame then stays pending and is
+/// retried more slowly, including when its app is activated, until the
+/// follow-up cap. A window the user dragged is left where they put it.
+enum WindowReservationRetryPolicy {
+    static let maximumAttempts = 3
+    static let retryDelay: TimeInterval = 0.45
+    /// Long enough for Office to finish restoring a workbook's visible frame.
+    static let followUpDelay: TimeInterval = 1.75
+    static let maximumFollowUpAttempts = 12
+
+    static func writeClearedDock(
+        appliedMaxY: CGFloat,
+        targetMaxY: CGFloat,
+        tolerance: CGFloat = WindowReservationGeometryPolicy.defaultFrameTolerance
+    ) -> Bool {
+        appliedMaxY <= targetMaxY + tolerance
+    }
+
+    static func shouldRetry(writeClearedDock: Bool, userDriven: Bool, previousAttempts: Int) -> Bool {
+        !writeClearedDock && !userDriven && previousAttempts >= 0 && previousAttempts < maximumAttempts
+    }
+
+    /// After the short retries, keep trying a visible-frame zoom that still
+    /// overlaps. An already-cleared window and a user drag are not pending.
+    static func shouldScheduleFollowUp(
+        writeClearedDock: Bool,
+        userPlaced: Bool,
+        isVisibleFrameZoom: Bool,
+        shortAttemptsExhausted: Bool,
+        followUpAttempts: Int
+    ) -> Bool {
+        !writeClearedDock
+            && !userPlaced
+            && isVisibleFrameZoom
+            && shortAttemptsExhausted
+            && followUpAttempts >= 0
+            && followUpAttempts < maximumFollowUpAttempts
+    }
+
+    static func shouldRetryOnActivation(
+        userPlaced: Bool,
+        isVisibleFrameZoom: Bool,
+        followUpAttempts: Int,
+        alreadyCleared: Bool
+    ) -> Bool {
+        !alreadyCleared
+            && !userPlaced
+            && isVisibleFrameZoom
+            && followUpAttempts >= 0
+            && followUpAttempts < maximumFollowUpAttempts
+    }
+}
+
+
+/// How AX position/size attributes are ordered when clearing a window off the
+/// companion Dock. Chrome accepts the primary order; Office often leaves maxY
+/// unchanged until a different order (or a size-only write) is tried.
+enum WindowReservationApplyStrategy: String, Equatable, Hashable, CaseIterable {
+    /// AXSize, then AXPosition, then AXPosition again (anchors the top after sizing).
+    case sizeThenPosition = "size-then-position"
+    /// AXPosition, then AXSize, then AXPosition again.
+    case positionThenSize = "position-then-size"
+    /// Only AXSize; leave the current origin alone so Office cannot undo a
+    /// position write by restoring the system visible frame.
+    case heightOnlyKeepTop = "height-only-keep-top"
+}
+
+/// Chooses the first AX write order, then alternates when that write leaves
+/// the window overlapping the reserved bottom. A cleared write does not get
+/// rewritten with another strategy.
+enum WindowReservationFrameApplyPolicy {
+    static func primary(current: CGRect?, target: CGRect) -> WindowReservationApplyStrategy {
+        if let current, current.width > target.width || current.height > target.height {
+            return .sizeThenPosition
+        }
+        return .positionThenSize
+    }
+
+    /// Strategies to try in the same apply pass after the primary write left
+    /// `appliedMaxY` above the reserved bottom. Empty when the primary cleared.
+    static func alternates(
+        after primary: WindowReservationApplyStrategy,
+        writeClearedDock: Bool
+    ) -> [WindowReservationApplyStrategy] {
+        guard !writeClearedDock else { return [] }
+        switch primary {
+        case .sizeThenPosition:
+            return [.heightOnlyKeepTop, .positionThenSize]
+        case .positionThenSize:
+            return [.heightOnlyKeepTop, .sizeThenPosition]
+        case .heightOnlyKeepTop:
+            return [.positionThenSize, .sizeThenPosition]
+        }
+    }
+
+    /// Ordered strategies for one reservation apply: primary first. Callers
+    /// append `alternates` only after a primary write that did not clear.
+    static func strategiesForApply(
+        current: CGRect?,
+        target: CGRect
+    ) -> [WindowReservationApplyStrategy] {
+        [primary(current: current, target: target)]
+    }
+}
+
+/// A workbook zoomed to the system visible frame is the app's layout, including
+/// when Office writes that frame back after activation. It is not a user drag.
+enum WindowReservationPlacementPolicy {
+    static func isVisibleFrameZoom(
+        _ windowFrame: CGRect,
+        on display: WindowReservationDisplayGeometry
+    ) -> Bool {
+        if display.position != .bottom {
+            return isVisibleFrameZoom(
+                display.position.canonicalAccessibilityFrame(windowFrame),
+                on: display.canonical
+            )
+        }
+        guard WindowReservationGeometryPolicy.isMaximizedOrBottomTiled(windowFrame, in: display) else {
+            return false
+        }
+        let visible = display.visibleFrame
+        let tolerance = WindowReservationGeometryPolicy.defaultEdgeTolerance
+        return abs(windowFrame.minX - visible.minX) <= tolerance
+            && abs(windowFrame.maxX - visible.maxX) <= tolerance
+            && abs(windowFrame.minY - visible.minY) <= tolerance
+            && abs(windowFrame.maxY - visible.maxY) <= tolerance
+    }
+
+    static func isVisibleFrameZoom(
+        _ windowFrame: CGRect,
+        displays: [WindowReservationDisplayGeometry]
+    ) -> Bool {
+        guard let display = WindowReservationGeometryPolicy.bestDisplay(
+            for: windowFrame,
+            displays: displays
+        ) else {
+            return false
+        }
+        return isVisibleFrameZoom(windowFrame, on: display)
+    }
+
+    static func shouldRecordUserPlacement(
+        frameChanged: Bool,
+        mouseDriven: Bool,
+        isVisibleFrameZoom: Bool
+    ) -> Bool {
+        frameChanged && mouseDriven && !isVisibleFrameZoom
     }
 }

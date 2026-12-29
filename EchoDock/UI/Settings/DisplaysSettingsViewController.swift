@@ -29,6 +29,8 @@ final class DisplaysSettingsViewController: NSViewController {
         target: nil,
         action: nil
     )
+    private let companionSwitch = NSSwitch()
+    private let companionDescription = NSTextField(wrappingLabelWithString: "")
     private var observers: [NSObjectProtocol] = []
 
     init(
@@ -105,12 +107,19 @@ final class DisplaysSettingsViewController: NSViewController {
 
         let displays = displayCoordinator.displays
         let currentNativeDockIdentity = currentNativeDockIdentity(in: displays)
+        let allowNativeDockScreen = preferences.showCompanionOnNativeDockScreen
+        companionSwitch.state = allowNativeDockScreen ? .on : .off
         strategyControl.selectedSegment = preferences.nativeDockStrategy == .automatic ? 0 : (preferences.nativeDockStrategy == .systemManaged ? 1 : 2)
         displayMapView.configure(
             displays: displays,
             nativeDockDisplay: currentNativeDockIdentity,
-            echoDockEnabled: Dictionary(uniqueKeysWithValues: displays.map {
-                ($0.identity, preferences.isDisplayEnabled($0.identity) && $0.identity != currentNativeDockIdentity)
+            echoDockEnabled: Dictionary(uniqueKeysWithValues: displays.map { display in
+                let isNative = display.identity == currentNativeDockIdentity
+                return (display.identity, NativeDockScreenToggle.showsEchoDock(
+                    storedEnabled: preferences.isDisplayEnabled(display.identity),
+                    isNativeDockScreen: isNative,
+                    allowNativeDockScreen: preferences.permitsNativeDockScreen(display)
+                ))
             })
         )
         rebuildDisplayRows(displays, currentNativeDockIdentity: currentNativeDockIdentity)
@@ -145,6 +154,13 @@ final class DisplaysSettingsViewController: NSViewController {
         openSystemSettingsButton.imagePosition = .imageLeading
         openSystemSettingsButton.target = self
         openSystemSettingsButton.action = #selector(openSystemSettings)
+        companionSwitch.target = self
+        companionSwitch.action = #selector(companionOnNativeDockScreenChanged)
+        companionDescription.stringValue = L10n.text("settings.displays.companionOnNativeDock.description")
+        companionDescription.font = .systemFont(ofSize: 11)
+        companionDescription.textColor = .secondaryLabelColor
+        companionDescription.maximumNumberOfLines = 6
+        companionDescription.lineBreakMode = .byWordWrapping
     }
 
     private func buildLayout() {
@@ -183,8 +199,20 @@ final class DisplaysSettingsViewController: NSViewController {
         advancedButton.bezelStyle = .rounded
         advancedButton.target = self
         advancedButton.action = #selector(toggleAdvanced)
+        let companionTitle = NSTextField(labelWithString: L10n.text("settings.displays.companionOnNativeDock"))
+        companionTitle.font = .systemFont(ofSize: 13, weight: .semibold)
+        companionTitle.alignment = .left
+        companionDescription.preferredMaxLayoutWidth = 460
+        let companionLabels = NSStackView(views: [companionTitle, companionDescription])
+        companionLabels.orientation = .vertical
+        companionLabels.alignment = .leading
+        companionLabels.spacing = 4
+        let companionRow = NSStackView(views: [companionLabels, NSView(), companionSwitch])
+        companionRow.orientation = .horizontal
+        companionRow.alignment = .top
+        companionRow.spacing = 12
         let stack = NSStackView(
-            views: [title, statusRow, displayMapView, columnHeader, rowsScrollView, advancedButton, advancedStack]
+            views: [title, companionRow, statusRow, displayMapView, columnHeader, rowsScrollView, advancedButton, advancedStack]
         )
         stack.detachesHiddenViews = true
         stack.orientation = .vertical
@@ -264,11 +292,21 @@ final class DisplaysSettingsViewController: NSViewController {
         }
 
         for display in displays {
+            let isNativeDockScreen = currentNativeDockIdentity == display.identity
             let row = DisplayAssignmentRowView()
             row.configure(
                 display: display,
-                containsNativeDock: currentNativeDockIdentity == display.identity,
-                echoDockEnabled: preferences.isDisplayEnabled(display.identity) && currentNativeDockIdentity != display.identity,
+                containsNativeDock: isNativeDockScreen,
+                echoDockEnabled: NativeDockScreenToggle.showsEchoDock(
+                    storedEnabled: preferences.isDisplayEnabled(display.identity),
+                    isNativeDockScreen: isNativeDockScreen,
+                    allowNativeDockScreen: preferences.permitsNativeDockScreen(display)
+                ),
+                echoDockToggleEnabled: NativeDockScreenToggle.canEnableEchoDock(
+                    isMirrorSecondary: display.isMirrorSecondary,
+                    isNativeDockScreen: isNativeDockScreen,
+                    allowNativeDockScreen: preferences.permitsNativeDockScreen(display)
+                ),
                 nativeSelectionEnabled: !advancedStack.isHidden && preferences.nativeDockStrategy == .fixedToSelectedDisplay
                     && !display.isMirrorSecondary
             )
@@ -444,6 +482,11 @@ final class DisplaysSettingsViewController: NSViewController {
         refresh()
     }
 
+    @objc private func companionOnNativeDockScreenChanged(_ sender: NSSwitch) {
+        preferences.showCompanionOnNativeDockScreen = sender.state == .on
+        refresh()
+    }
+
     private func setEchoDock(_ enabled: Bool, for display: DisplayDescriptor) {
         if enabled,
            preferences.nativeDockStrategy == .fixedToSelectedDisplay,
@@ -512,6 +555,7 @@ private final class DisplayAssignmentRowView: NSView {
         display: DisplayDescriptor,
         containsNativeDock: Bool,
         echoDockEnabled: Bool,
+        echoDockToggleEnabled: Bool,
         nativeSelectionEnabled: Bool
     ) {
         iconView.image = NSImage(
@@ -535,7 +579,7 @@ private final class DisplayAssignmentRowView: NSView {
             display.localizedName
         ))
         echoDockSwitch.state = echoDockEnabled ? .on : .off
-        echoDockSwitch.isEnabled = !display.isMirrorSecondary && !containsNativeDock
+        echoDockSwitch.isEnabled = echoDockToggleEnabled
         echoDockSwitch.setAccessibilityLabel(L10n.format(
             "settings.displays.accessibility.showEchoDock",
             display.localizedName

@@ -14,6 +14,9 @@ struct NativeDockEntry: Equatable {
     let badge: String?
     let running: Bool
     let frame: CGRect
+    /// Set when the caller already knows the tile's bundle id. Accessibility
+    /// does not provide one; projection uses it only as an extra match signal.
+    var bundleIdentifier: String? = nil
 
     var isWindow: Bool { subrole == "AXMinimizedWindowDockItem" }
     var isApplication: Bool { subrole == "AXApplicationDockItem" }
@@ -180,7 +183,10 @@ final class NativeDockContentSync {
         let previouslyCapturing = policy.thumbnailsEnabled
         policy.enabled = preferences.nativeDockSyncEnabled
         policy.panelsEnabled = preferences.isEnabled
-        policy.thumbnailsEnabled = preferences.nativeThumbnailsEnabled
+        policy.thumbnailsEnabled = NativeDockPrivacyPolicy.allowsThumbnailCapture(
+            userEnabled: preferences.nativeThumbnailsEnabled,
+            showCompanionOnNativeDockScreen: preferences.showCompanionOnNativeDockScreen
+        )
         guard isStarted else { return }
         if !policy.mayRead {
             suspend()
@@ -428,21 +434,56 @@ final class NativeDockContentSync {
             imageRevision: imageRevision, availableWindowIDs: Set(images.keys))
     }
 
-    static func project(fallback: [DockItem], entries: [NativeDockEntry], trashFull: Bool,
-                        imageRevision: UInt64, availableWindowIDs: Set<String> = []) -> [DockItem] {
+    static func project(
+        fallback: [DockItem],
+        entries: [NativeDockEntry],
+        trashFull: Bool,
+        imageRevision: UInt64,
+        availableWindowIDs: Set<String> = [],
+        fileExists: (URL) -> Bool = { FileManager.default.fileExists(atPath: $0.path) },
+        bundleIdentifierAt: (URL) -> String? = { Bundle(url: $0)?.bundleIdentifier }
+    ) -> [DockItem] {
         guard entries.contains(where: { $0.isApplication && $0.url?.isFileURL == true }) else { return fallback }
         var result: [DockItem] = []
         var used = Set<ApplicationIdentity>()
         for entry in entries {
             if entry.isApplication, let url = entry.url, url.isFileURL {
-                let identity = ApplicationIdentity(bundleIdentifier: nil, applicationURL: url)
-                guard used.insert(identity).inserted else { continue }
-                var item = fallback.first(where: { $0.kind.isApplication && $0.identity == identity })
-                    ?? DockItem(identity: identity, bundleIdentifier: Bundle(url: url)?.bundleIdentifier,
-                        applicationURL: url, displayName: entry.title, section: .running,
-                        isRunning: entry.running, isActive: false, isHidden: false, transientState: .normal)
-                item.badgeLabel = entry.badge
-                result.append(item)
+                if let matched = matchingApplication(
+                    entry: entry,
+                    url: url,
+                    candidates: fallback,
+                    used: used,
+                    fileExists: fileExists,
+                    bundleIdentifierAt: bundleIdentifierAt
+                ) {
+                    guard used.insert(matched.identity).inserted else { continue }
+                    var item = matched
+                    item.badgeLabel = entry.badge
+                    result.append(item)
+                } else {
+                    let exists = fileExists(url)
+                    let bundleIdentifier = nonEmpty(entry.bundleIdentifier)
+                        ?? (exists ? nonEmpty(bundleIdentifierAt(url)) : nil)
+                    let identity = ApplicationIdentity(bundleIdentifier: bundleIdentifier, applicationURL: url)
+                    guard used.insert(identity).inserted else { continue }
+                    // A tile whose bundle cannot be found is still a Dock pin.
+                    // Classifying it as running paints a blank document in the
+                    // running section and offers no way to remove it.
+                    var item = DockItem(
+                        identity: identity,
+                        bundleIdentifier: bundleIdentifier,
+                        applicationURL: url,
+                        displayName: entry.title,
+                        section: exists ? .running : .pinned,
+                        isRunning: exists && entry.running,
+                        isActive: false,
+                        isHidden: false,
+                        transientState: .normal
+                    )
+                    item.badgeLabel = entry.badge
+                    item.dockPreferenceFileURL = url
+                    result.append(item)
+                }
             } else if entry.isWindow || entry.subrole == "AXFileDockItem" || entry.subrole == "AXFolderDockItem" || entry.subrole == "AXURLDockItem" {
                 // Keep the full AX entries for background recovery; only the
                 // projected presentation omits windows without valid artwork.
@@ -465,6 +506,86 @@ final class NativeDockContentSync {
             result.append(trash)
         }
         return result
+    }
+
+    /// Match a Dock tile to the resolved pin when Accessibility still reports
+    /// the pre-move URL. Exact path identity stays first so unchanged tiles
+    /// keep their previous result.
+    private static func matchingApplication(
+        entry: NativeDockEntry,
+        url: URL,
+        candidates: [DockItem],
+        used: Set<ApplicationIdentity>,
+        fileExists: (URL) -> Bool,
+        bundleIdentifierAt: (URL) -> String?
+    ) -> DockItem? {
+        let available = candidates.filter { $0.kind.isApplication && !used.contains($0.identity) }
+        let axIdentity = ApplicationIdentity(bundleIdentifier: nil, applicationURL: url)
+        if let exact = available.first(where: { $0.identity == axIdentity }) {
+            return exact
+        }
+
+        let pinned = available.filter { $0.section == .pinned }
+        let axPath = canonicalPath(url)
+        let preferenceMatches = pinned.filter { item in
+            guard let source = item.dockPreferenceFileURL else { return false }
+            return canonicalPath(source) == axPath
+        }
+        if preferenceMatches.count == 1 {
+            return preferenceMatches[0]
+        }
+
+        let resolvedMatches = pinned.filter { canonicalPath($0.applicationURL) == axPath }
+        if resolvedMatches.count == 1 {
+            return resolvedMatches[0]
+        }
+
+        let exists = fileExists(url)
+        let bundleIdentifier = nonEmpty(entry.bundleIdentifier)
+            ?? (exists ? nonEmpty(bundleIdentifierAt(url)) : nil)
+        if let bundleIdentifier {
+            let bundleMatches = pinned.filter {
+                $0.bundleIdentifier?.caseInsensitiveCompare(bundleIdentifier) == .orderedSame
+            }
+            if bundleMatches.count == 1 {
+                return bundleMatches[0]
+            }
+        }
+
+        guard !exists else { return nil }
+
+        let title = entry.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !title.isEmpty {
+            let titleMatches = pinned.filter {
+                $0.displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+                    .caseInsensitiveCompare(title) == .orderedSame
+            }
+            if titleMatches.count == 1 {
+                return titleMatches[0]
+            }
+        }
+
+        let fileName = url.deletingPathExtension().lastPathComponent
+        if !fileName.isEmpty {
+            let fileNameMatches = pinned.filter {
+                $0.applicationURL.deletingPathExtension().lastPathComponent
+                    .caseInsensitiveCompare(fileName) == .orderedSame
+            }
+            if fileNameMatches.count == 1 {
+                return fileNameMatches[0]
+            }
+        }
+        return nil
+    }
+
+    private static func nonEmpty(_ value: String?) -> String? {
+        guard let value else { return nil }
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    private static func canonicalPath(_ url: URL) -> String {
+        url.standardizedFileURL.resolvingSymlinksInPath().path
     }
 
     /// Windows that just left Dock keep their artwork for the collapse only.
@@ -503,7 +624,9 @@ final class NativeDockContentSync {
         if let magnify = value("magnification") as? Bool, preferences.magnificationEnabled != magnify {
             preferences.magnificationEnabled = magnify
         }
-        if let autoHide = value("autohide") as? Bool, preferences.autoHide != autoHide {
+        if NativeDockAutoHideMirroring.shouldCopySystemAutoHide(
+            showCompanionOnNativeDockScreen: preferences.showCompanionOnNativeDockScreen
+        ), let autoHide = value("autohide") as? Bool, preferences.autoHide != autoHide {
             preferences.autoHide = autoHide
         }
     }

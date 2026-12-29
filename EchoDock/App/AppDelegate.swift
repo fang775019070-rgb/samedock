@@ -45,11 +45,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 nativeDockPolicyController?.currentNativeDockDisplayID
             },
             iconProvider: iconProvider,
-            onItemAction: { [weak modelController] item in
-                modelController?.performPrimaryAction(for: item)
+            onItemAction: { [weak modelController] item, display in
+                modelController?.performPrimaryAction(for: item, on: display)
             },
-            onItemContextAction: { [weak modelController] item, action in
-                modelController?.performContextAction(action, for: item)
+            onItemContextAction: { [weak modelController] item, action, display in
+                modelController?.performContextAction(action, for: item, on: display)
             },
             contextMenuStateProvider: { [weak modelController] item in
                 modelController?.contextMenuState(for: item) ?? .unavailable

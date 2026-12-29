@@ -2,17 +2,19 @@
 
 **每一块屏幕，都有顺手的 Dock。** · [English](README.md)
 
-SameDock 是一款免费、开源的 macOS 应用，为多显示器 Mac 的其他屏幕提供 Dock。它跟随系统 Dock：在你启用的每块屏幕上显示同样的应用、运行指示和最小化窗口缩略图；当前承载系统 Dock 的屏幕会自动排除，两者不会重叠。
+SameDock 把熟悉的程序坞带到外接屏。笔记本接上显示器后，可以直接在工作所在的屏幕切换应用、恢复窗口，不用把鼠标移回内置屏。
 
 SameDock 基于 **baikaihao** 的 [EchoDock](https://github.com/baikaihao/EchoDock) 修改而来，与原项目一样采用 **GNU AGPL v3.0（仅此版本）** 许可。详见[致谢与许可](#致谢与许可)。
 
 官网：<https://samedock.fang775019070.chatgpt.site>
 
-> 截图：暂未提供。
+[下载 1.1.11](https://github.com/fang775019070-rgb/samedock/releases/tag/v1.1.11) · [数字签名与 AI 安装指南](AI-INSTALL.md)
+
+首次安装默认关闭「窗口瞬移」，内置屏默认不启用 SameDock。右键「移到当前屏」仍可用。开启瞬移请看[操作步骤](AI-INSTALL.md#teleport)。
 
 ## 功能
 
-- **每块启用的屏幕都有 Dock**，可放在底部、左侧、右侧或顶部。自动识别并排除系统 Dock 所在屏幕，新接入的屏幕可自动启用。
+- **每块启用的屏幕都有 Dock**，可放在底部、左侧、右侧或顶部。首次启动和接入新屏幕时自动识别，默认启用所有外接扩展屏，内置屏默认关闭。镜像屏不重复显示。
 - **跟随系统 Dock**：固定应用、运行中应用及指示点读取自 macOS Dock；可在任意屏幕切换、显示/隐藏、退出应用并恢复窗口。
 - **最小化窗口缩略图**（需 macOS 14+）：与系统 Dock 一样出现在 SameDock 中，点击即可恢复该窗口。只截取 Dock 自身的图块区域，仅保存在内存中，不写入磁盘、不上传。
 - **废纸篓与推出**：拖入文件移到废纸篓（可撤销），拖入已挂载磁盘则安全推出。
@@ -21,7 +23,7 @@ SameDock 基于 **baikaihao** 的 [EchoDock](https://github.com/baikaihao/EchoDo
 - **原生 Dock 位置助手**：可选择把系统 Dock 固定在指定显示器。
 - 中英文界面（跟随 macOS 语言）；登录时启动；无统计分析、无账户、无自动联网更新。
 
-SameDock 不替换也不修改 macOS 的 Dock，也不会突破硬件的显示器数量限制。
+从程序坞移除固定应用会同步修改系统 Dock。
 
 ## 系统要求
 
@@ -32,7 +34,7 @@ SameDock 不替换也不修改 macOS 的 Dock，也不会突破硬件的显示�
 ## 安装
 
 1. 从 [Releases](../../releases)（或官网）下载最新的 `SameDock-x.y.z-arm64.zip`，解压后把 `SameDock.app` 拖入 **应用程序**。
-2. 打开应用。发布版使用开发者自有证书签名，**不是**苹果 Developer ID 签名，也**未经苹果公证**，因此首次打开会被 macOS 拦截：
+2. 打开应用。发布版使用开发者自有证书签名，**不是**苹果 Developer ID 签名，也**未经苹果公证**，因此首次打开可能被 macOS 拦截：
    - 打开 **系统设置 → 隐私与安全性**，向下滚动，在 SameDock 提示旁点击 **“仍要打开”** 并确认。（[苹果说明](https://support.apple.com/zh-cn/102445)）
    - 请仅在信任下载来源时这样做；受管理的 Mac 可能不允许。
 3. 按首次启动时的两步提示授权（见下文）。如系统要求退出并重新打开，请照做。
@@ -55,7 +57,7 @@ SameDock 不替换也不修改 macOS 的 Dock，也不会突破硬件的显示�
 需要 Apple 芯片 Mac，并安装 Xcode 或苹果命令行工具（Swift 5.9+）。
 
 ```sh
-git clone https://github.com/<your-account>/samedock.git
+git clone https://github.com/fang775019070-rgb/samedock.git
 cd samedock
 
 # 构建临时（ad-hoc）签名的应用到新目录（脚本不会覆盖已有应用）

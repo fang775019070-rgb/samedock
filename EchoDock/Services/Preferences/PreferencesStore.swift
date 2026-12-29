@@ -29,6 +29,8 @@ final class PreferencesStore {
         static let hideDelay = "hideDelay"
         static let internalEdgeDelay = "internalEdgeDelay"
         static let showRunningApplications = "showRunningApplications"
+        static let moveWindowsToCurrentScreen = "moveWindowsToCurrentScreen"
+        static let showCompanionOnNativeDockScreen = "showCompanionOnNativeDockScreen"
         static let displayOverrides = "displayOverrides"
         static let knownDisplays = "knownDisplays"
         static let newDisplaysEnabled = "newDisplaysEnabled"
@@ -63,6 +65,8 @@ final class PreferencesStore {
             Key.hideDelay: 0.6,
             Key.internalEdgeDelay: 0.2,
             Key.showRunningApplications: true,
+            Key.moveWindowsToCurrentScreen: false,
+            Key.showCompanionOnNativeDockScreen: false,
             Key.newDisplaysEnabled: true,
             Key.nativeDockStrategy: NativeDockStrategy.automatic.rawValue,
             Key.nativeDockSetupState: NativeDockSetupState.systemManaged.rawValue
@@ -219,6 +223,20 @@ final class PreferencesStore {
         set { set(newValue, forKey: Key.showRunningApplications) }
     }
 
+    /// Left-click on an external SameDock moves the relevant window onto that
+    /// display. The menu command stays available when this is off.
+    var moveWindowsToCurrentScreen: Bool {
+        get { defaults.bool(forKey: Key.moveWindowsToCurrentScreen) }
+        set { set(newValue, forKey: Key.moveWindowsToCurrentScreen) }
+    }
+
+    /// Draws SameDock on the screen that currently holds the system Dock.
+    /// Off by default. The user hides the system Dock from System Settings.
+    var showCompanionOnNativeDockScreen: Bool {
+        get { defaults.bool(forKey: Key.showCompanionOnNativeDockScreen) }
+        set { set(newValue, forKey: Key.showCompanionOnNativeDockScreen) }
+    }
+
     var newDisplaysEnabled: Bool {
         get { defaults.bool(forKey: Key.newDisplaysEnabled) }
         set { set(newValue, forKey: Key.newDisplaysEnabled) }
@@ -268,6 +286,10 @@ final class PreferencesStore {
         }
     }
 
+    func permitsNativeDockScreen(_ display: DisplayDescriptor) -> Bool {
+        showCompanionOnNativeDockScreen || (nativeDockStrategy == .automatic && !display.isBuiltIn)
+    }
+
     func registerDisplays(_ displays: [DisplayDescriptor]) {
         var known = Set(defaults.stringArray(forKey: Key.knownDisplays) ?? [])
         var overrides = displayOverrides
@@ -275,7 +297,7 @@ final class PreferencesStore {
 
         for display in displays where !known.contains(display.identity.rawValue) {
             known.insert(display.identity.rawValue)
-            overrides[display.identity.rawValue] = newDisplaysEnabled
+            overrides[display.identity.rawValue] = overrides[display.identity.rawValue] ?? (!display.isBuiltIn && newDisplaysEnabled)
             changed = true
         }
 

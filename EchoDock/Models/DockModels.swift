@@ -89,6 +89,10 @@ struct PinnedApplication: Codable, Equatable, Sendable {
     let applicationURL: URL
     let displayName: String
     let sourceOrder: Int
+    /// `persistent-apps` file URL before bookmark or Launch Services resolution.
+    var dockPreferenceFileURL: URL? = nil
+    /// `persistent-apps` GUID. Used to remove that one tile.
+    var persistentGUID: Int64? = nil
 }
 
 struct RunningApplicationRecord: Equatable {
@@ -147,6 +151,10 @@ struct DockItem: Equatable, Identifiable {
     var badgeLabel: String? = nil
     var nativeImageRevision: UInt64 = 0
     var nativeTrashFull: Bool? = nil
+    /// Original Dock plist URL when it differs from the resolved application.
+    var dockPreferenceFileURL: URL? = nil
+    /// `persistent-apps` GUID for this pinned tile, when known.
+    var persistentGUID: Int64? = nil
 
     init(
         identity: ApplicationIdentity,
@@ -182,6 +190,8 @@ enum DockItemContextAction: Int, Equatable, Sendable {
     case hide
     case quit
     case removeShortcut
+    case removeFromDock
+    case moveToCurrentScreen
 }
 
 struct DockItemContextMenuState: Equatable {
@@ -279,10 +289,21 @@ enum DockItemContextMenuBuilder {
             title: L10n.text("dock.menu.revealInFinder"),
             isEnabled: item.applicationURL.isFileURL
         )
+        var options = [reveal]
+        if item.section == .pinned, !isFinder(item) {
+            options.insert(
+                DockItemContextMenuCommand(
+                    action: .removeFromDock,
+                    title: L10n.text("dock.menu.removeFromDock"),
+                    isEnabled: true
+                ),
+                at: 0
+            )
+        }
 
         guard item.isRunning else {
             return DockItemContextMenuModel(
-                options: [reveal],
+                options: options,
                 commands: [
                     DockItemContextMenuCommand(
                         action: .open,
@@ -320,7 +341,7 @@ enum DockItemContextMenuBuilder {
             ))
         }
         return DockItemContextMenuModel(
-            options: [reveal],
+            options: options,
             commands: commands,
             closeWindowNotice: state.requiresAccessibilityPermission
                 ? L10n.text("dock.menu.accessibilityRequired")

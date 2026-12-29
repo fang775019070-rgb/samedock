@@ -9,6 +9,8 @@ final class GeneralSettingsViewController: NSViewController {
     private let advancedStack = NSStackView()
     private let advancedButton = NSButton()
     private let enabledSwitch = NSSwitch()
+    private let moveWindowsSwitch = NSSwitch()
+    private let moveWindowsDescription = NSTextField(labelWithString: "")
     private let autoHideSwitch = NSSwitch()
     private let autoHideInFullScreenSwitch = NSSwitch()
     private let reserveSpaceForWindowsSwitch = NSSwitch()
@@ -76,6 +78,8 @@ final class GeneralSettingsViewController: NSViewController {
     func refresh() {
         guard isViewLoaded else { return }
         enabledSwitch.state = preferences.isEnabled ? .on : .off
+        moveWindowsSwitch.state = preferences.moveWindowsToCurrentScreen ? .on : .off
+        moveWindowsDescription.stringValue = L10n.text("settings.general.moveWindowsToCurrentScreen.description")
         autoHideSwitch.state = preferences.autoHide ? .on : .off
         autoHideInFullScreenSwitch.state = preferences.autoHideInFullScreen ? .on : .off
         reserveSpaceForWindowsSwitch.state = preferences.reserveSpaceForWindows ? .on : .off
@@ -111,6 +115,13 @@ final class GeneralSettingsViewController: NSViewController {
     private func configureControls() {
         enabledSwitch.target = self
         enabledSwitch.action = #selector(enabledChanged)
+        moveWindowsSwitch.target = self
+        moveWindowsSwitch.action = #selector(moveWindowsChanged)
+        moveWindowsDescription.font = .systemFont(ofSize: 11)
+        moveWindowsDescription.textColor = .secondaryLabelColor
+        moveWindowsDescription.maximumNumberOfLines = 3
+        moveWindowsDescription.lineBreakMode = .byWordWrapping
+        moveWindowsDescription.preferredMaxLayoutWidth = 280
         autoHideSwitch.target = self
         autoHideSwitch.action = #selector(autoHideChanged)
         autoHideInFullScreenSwitch.target = self
@@ -179,6 +190,11 @@ final class GeneralSettingsViewController: NSViewController {
         stack.addArrangedSubview(makeRow(
             title: L10n.text("settings.general.enabled"),
             control: enabledSwitch
+        ))
+        stack.addArrangedSubview(makeDescribedRow(
+            title: L10n.text("settings.general.moveWindowsToCurrentScreen"),
+            description: moveWindowsDescription,
+            control: moveWindowsSwitch
         ))
         stack.addArrangedSubview(makeRow(
             title: L10n.text("settings.general.autoHide"),
@@ -339,6 +355,11 @@ final class GeneralSettingsViewController: NSViewController {
 
     @objc private func enabledChanged(_ sender: NSSwitch) {
         preferences.isEnabled = sender.state == .on
+    }
+
+    @objc private func moveWindowsChanged(_ sender: NSSwitch) {
+        TeleportSetup.setEnabled(sender.state == .on, store: preferences)
+        sender.state = preferences.moveWindowsToCurrentScreen ? .on : .off
     }
 
     @objc private func autoHideChanged(_ sender: NSSwitch) {

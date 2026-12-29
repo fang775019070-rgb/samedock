@@ -140,14 +140,47 @@ struct DockContextMenuPlacement {
     }
 }
 
+/// Temporary coordinate window for a Dock context menu.
+///
+/// SameDock's panel is a short nonactivating strip on the bottom edge.
+/// `NSMenu.popUpContextMenu` anchors to that panel and then limits the menu
+/// to a couple of rows with a scroll arrow. This window is the menu's own
+/// rectangle, on the icon's screen, and exists only while the menu tracks.
+final class DockContextMenuAnchorPanel: NSPanel {
+    init(contentRect: NSRect) {
+        super.init(
+            contentRect: contentRect,
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        isOpaque = false
+        backgroundColor = .clear
+        hasShadow = false
+        ignoresMouseEvents = true
+        level = NSWindow.Level(rawValue: NSWindow.Level.popUpMenu.rawValue - 1)
+        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+        hidesOnDeactivate = false
+        isMovable = false
+        isMovableByWindowBackground = false
+        animationBehavior = .none
+        isReleasedWhenClosed = false
+        isExcludedFromWindowsMenu = true
+    }
+
+    required init?(coder: NSCoder) {
+        nil
+    }
+
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
+}
+
 final class DockItemButton: NSButton, NSDraggingSource {
     var onPress: ((DockItem) -> Void)?
     var onContextAction: ((DockItem, DockItemContextAction) -> Void)?
     var onContextMenuPresentationChange: ((DockItemButton, Bool) -> Void)?
     var contextMenuStateProvider: ((DockItem) -> DockItemContextMenuState)?
-    var contextMenuPopup: (NSMenu, NSEvent, NSView) -> Void = { menu, event, view in
-        NSMenu.popUpContextMenu(menu, with: event, for: view)
-    }
 
     private let iconLayer = CALayer()
     private let primaryPressOverlayLayer = CALayer()
@@ -318,7 +351,18 @@ final class DockItemButton: NSButton, NSDraggingSource {
             setIconImage(NativeDockContentSync.shared.image(for: id)
                 ?? (isWindow ? NSImage(systemSymbolName: "macwindow", accessibilityDescription: item.displayName)
                     : iconProvider.icon(for: item.applicationURL, size: iconSize)))
-        case .application, .fileShortcut:
+        case .application:
+            if !canReuseCurrentImage {
+                if FileManager.default.fileExists(atPath: item.applicationURL.path) {
+                    setIconImage(iconProvider.icon(for: item.applicationURL, size: iconSize))
+                } else {
+                    setIconImage(
+                        Self.missingApplicationIcon(named: item.displayName)
+                            ?? iconProvider.icon(for: item.applicationURL, size: iconSize)
+                    )
+                }
+            }
+        case .fileShortcut:
             if !canReuseCurrentImage {
                 setIconImage(iconProvider.icon(
                     for: item.applicationURL,
@@ -392,7 +436,6 @@ final class DockItemButton: NSButton, NSDraggingSource {
 
     private func presentContextMenu(for sourceEvent: NSEvent) {
         guard let menu = menu(for: sourceEvent) else { return }
-        let positionedEvent = contextMenuEvent(for: menu, sourceEvent: sourceEvent)
         setContextMenuPresented(true)
         defer {
             if activeContextMenu === menu {
@@ -400,37 +443,65 @@ final class DockItemButton: NSButton, NSDraggingSource {
                 setContextMenuPresented(false)
             }
         }
-        contextMenuPopup(menu, positionedEvent, self)
+        let iconFrame = contextMenuIconFrameOnScreen()
+        guard let screen = contextMenuScreen(containing: iconFrame) else {
+            menu.update()
+            let location = iconFrame.isEmpty
+                ? NSEvent.mouseLocation
+                : NSPoint(x: iconFrame.midX, y: iconFrame.maxY)
+            menu.popUp(positioning: nil, at: location, in: nil)
+            return
+        }
+        presentContextMenu(menu, above: iconFrame, on: screen)
     }
 
-    private func contextMenuEvent(for menu: NSMenu, sourceEvent: NSEvent) -> NSEvent {
-        guard let window, let screen = window.screen else { return sourceEvent }
+    /// Pop the menu from a window that is the menu's own rectangle. The Dock
+    /// panel stays out of the tracking context, so AppKit does not limit the
+    /// menu to the short strip along the bottom edge.
+    private func presentContextMenu(_ menu: NSMenu, above iconFrame: NSRect, on screen: NSScreen) {
         menu.update()
-        let iconFrameInWindow = convert(magnifiedIconFrame, to: nil)
-        let iconFrameOnScreen = window.convertToScreen(iconFrameInWindow)
         let menuFrame = DockContextMenuPlacement.menuFrame(
             menuSize: menu.size,
-            anchorFrame: iconFrameOnScreen,
+            anchorFrame: iconFrame,
             visibleScreenFrame: screen.visibleFrame
         )
-        let topLeftInWindow = window.convertPoint(fromScreen: NSPoint(
-            x: menuFrame.minX,
-            y: menuFrame.maxY
-        ))
+        guard menuFrame.width > 1, menuFrame.height > 1, menuFrame.intersects(screen.frame) else {
+            menu.popUp(
+                positioning: nil,
+                at: NSPoint(x: menuFrame.minX, y: menuFrame.maxY),
+                in: nil
+            )
+            return
+        }
+        let anchor = DockContextMenuAnchorPanel(contentRect: menuFrame)
+        anchor.setFrame(menuFrame, display: false)
+        anchor.orderFrontRegardless()
+        defer {
+            anchor.orderOut(nil)
+            anchor.close()
+        }
+        let content = anchor.contentView
+        let viewHeight = content?.bounds.height ?? 0
+        let topLeft = NSPoint(x: 0, y: viewHeight > 1 ? viewHeight : menuFrame.height)
+        menu.popUp(positioning: nil, at: topLeft, in: content)
+    }
 
-        return NSEvent.mouseEvent(
-            with: DockPrimaryPressPolicy.contextMenuEventType(
-                for: sourceEvent.type
-            ),
-            location: topLeftInWindow,
-            modifierFlags: sourceEvent.modifierFlags,
-            timestamp: sourceEvent.timestamp,
-            windowNumber: window.windowNumber,
-            context: nil,
-            eventNumber: sourceEvent.eventNumber,
-            clickCount: sourceEvent.clickCount,
-            pressure: sourceEvent.pressure
-        ) ?? sourceEvent
+    private func contextMenuIconFrameOnScreen() -> NSRect {
+        guard let window else { return .zero }
+        return window.convertToScreen(convert(magnifiedIconFrame, to: nil))
+    }
+
+    /// The icon's display, including screens whose origin is negative or stacked
+    /// above or below the primary display. The Dock panel's screen is only a fallback.
+    private func contextMenuScreen(containing iconFrame: NSRect) -> NSScreen? {
+        guard !iconFrame.isEmpty else { return window?.screen }
+        let midpoint = NSPoint(x: iconFrame.midX, y: iconFrame.midY)
+        if let match = NSScreen.screens.first(where: {
+            $0.frame.contains(midpoint) || $0.visibleFrame.contains(midpoint)
+        }) {
+            return match
+        }
+        return window?.screen
     }
 
     /// Applies the shared transition's current magnification. The strip owns
@@ -701,6 +772,16 @@ final class DockItemButton: NSButton, NSDraggingSource {
         bounds.contains(point) || magnifiedIconFrame.contains(point)
     }
 
+    private static func missingApplicationIcon(named displayName: String) -> NSImage? {
+        guard let image = NSImage(
+            systemSymbolName: "questionmark.app",
+            accessibilityDescription: displayName
+        )?.copy() as? NSImage else { return nil }
+        image.isTemplate = false
+        image.size = NSSize(width: 256, height: 256)
+        return image
+    }
+
     private static func cgImage(from image: NSImage?) -> CGImage? {
         guard let image else { return nil }
         var proposedRect = NSRect(origin: .zero, size: image.size)
@@ -779,6 +860,12 @@ final class DockItemButton: NSButton, NSDraggingSource {
                #unavailable(macOS 14.4) {
                 menu.addItem(makeMenuNoticeItem(notice))
             }
+        }
+        if let move = MoveToCurrentScreenMenuPolicy.command(for: item) {
+            if !menu.items.isEmpty, menu.items.last?.isSeparatorItem != true {
+                menu.addItem(.separator())
+            }
+            menu.addItem(makeMenuItem(move, item: item))
         }
         return menu
     }
